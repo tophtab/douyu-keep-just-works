@@ -95,6 +95,11 @@ Field rules:
   - task is independent and has no medal-room payload
 - `keepalive.send`
   - room set must match the current medal list after reconciliation
+- `keepalive.model === 2`
+  - `number >= 0` means the room receives exactly that fixed amount
+  - `number = -1` is a sentinel meaning "receive the remainder after all explicit fixed counts"
+  - at most one room may use `number = -1`
+  - if no room uses `number = -1`, any extra fluorescent sticks remain unsent for that run
 - `keepalive`
   - no longer persists `time` / `timeValue`
   - gifting always follows task execution directly
@@ -280,6 +285,8 @@ File: `src/core/medal-sync.ts`
 | `POST /api/config` | invalid `collectGift.cron` / `keepalive.cron` / `doubleCard.cron` missing | `400 { error }` |
 | `POST /api/config` | invalid `model` | `400 { error }` |
 | `POST /api/config` | `send` missing or not object | `400 { error }` |
+| `POST /api/config` | fixed-count mode has any room `number < -1` | `400 { error }` |
+| `POST /api/config` | fixed-count mode has more than one room with `number = -1` | `400 { error }` |
 | `POST /api/config` | `doubleCard.enabled` present but not object | `400 { error }` |
 | `POST /api/config` | `doubleCard.model === 1` and all enabled rooms have weight `<= 0` | `400 { error }` |
 | `POST /api/config` | `doubleCard.model === 1` and any room `weight` is negative / non-numeric | `400 { error }` |
@@ -338,6 +345,44 @@ Expected:
 - double-card weight values do not need to sum to `100`
 - WebUI preview may show derived percentages, but persisted payload keeps the raw proportion values
 
+### Base: Keepalive Fixed-Count Without Remainder Room
+
+- keepalive fixed-count mode
+- room A `number = 1`
+- room B `number = 1`
+- room C `number = 1`
+- current fluorescent stick total is `84`
+
+Expected:
+
+- keepalive runtime sends exactly `1 / 1 / 1`
+- the remaining `81` sticks are preserved
+- runtime does not implicitly redirect the remainder to the last room in sorted order
+
+### Good: Keepalive Fixed-Count With Explicit Remainder Room
+
+- keepalive fixed-count mode
+- room A `number = 1`
+- room B `number = 1`
+- room C `number = -1`
+- current fluorescent stick total is `84`
+
+Expected:
+
+- keepalive runtime sends `1 / 1 / 82`
+- the room configured with `-1` is the only room allowed to receive the remainder
+
+### Bad: Multiple Remainder Rooms
+
+- keepalive fixed-count mode
+- two or more rooms are saved with `number = -1`
+
+Expected:
+
+- `POST /api/config` returns `400`
+- persisted config remains unchanged
+- WebUI shows an actionable error telling the user fixed-count mode supports only one remainder room
+
 ### Bad: Reconcile Failure
 
 - cookie exists but Douyu medal request fails
@@ -375,6 +420,8 @@ Manual assertions:
 - saving Cookie enables medal reconciliation actions
 - collect-gift can be enabled, disabled, and manually triggered from `登录与领取`
 - keepalive fixed-count mode defaults new rows to `1`
+- keepalive fixed-count mode with all rows set to `1` sends only those explicit counts and preserves any remainder
+- keepalive fixed-count mode with exactly one row set to `-1` sends the remainder only to that row
 - after medal reconciliation, keepalive rooms match medal list
 - unchanged keepalive room values remain untouched
 - disabling keepalive preserves the previously saved cron / model / send config after page refresh

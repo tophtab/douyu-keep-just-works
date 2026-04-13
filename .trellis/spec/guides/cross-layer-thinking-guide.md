@@ -86,6 +86,12 @@ For each boundary:
 
 **Good**: Preserve the difference between transport failure and a legitimate empty/zero business result so logs and UI can diagnose the real cause
 
+### Mistake 7: Sentinel Values Are Documented in One Layer but Enforced in Another
+
+**Bad**: The UI, persisted config, README, and shared runtime all mention a sentinel like `-1`, but the actual allocation logic still applies a different hidden fallback such as "last room gets the remainder"
+
+**Good**: Treat sentinel values and default/fallback behavior as a contract. Define them once, validate them at the boundary, and verify the shared runtime implements the exact same rule
+
 ---
 
 ## Checklist for Cross-Layer Features
@@ -103,6 +109,7 @@ After implementation:
 - [ ] Verified displayed timestamps match the timezone semantics promised to users
 - [ ] Verified runtime-specific capabilities (Docker root, browser APIs, headless mode) at the boundary
 - [ ] Verified transport failures are not silently converted into normal business values
+- [ ] Verified sentinel values and fallback semantics round-trip consistently across UI, validation, persistence, docs, and runtime helpers
 
 ---
 

@@ -5,7 +5,6 @@ export default antfu({
     'node_modules/**',
     'build/**',
     'dist/**',
-    '.trellis/**',
     '.github/**',
     'src/templates/**',
   ],

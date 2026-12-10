@@ -83,4 +83,3 @@ amd64/arm64 Docker 镜像，再自动构建飞牛安装包并上传到该 tag �
 - [starudream/sign-task](https://github.com/starudream/sign-task)
 - [每日荧光棒领取的非浏览器模拟方案](https://nicelee.top/blog/2021/09/28/python-douyu-danmu/)
 - [LINUX DO 社区](https://linux.do/)
-- 给 AI 立规矩的开源框架：[trellis](https://github.com/mindfold-ai/Trellis)

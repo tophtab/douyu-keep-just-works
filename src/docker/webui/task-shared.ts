@@ -1,4 +1,3 @@
-import type { JobConfig } from '../../core/types'
 import { formatDate } from './datetime'
 import { hasCookieSourceConfigured, saveConfigPatch } from './resource-config'
 import type { ConfigMutationResult, CookieSourceConfig } from './resource-config'
@@ -190,7 +189,7 @@ export function createTaskConfigAccessor<TConfig, RawConfig extends object>(
   })
 }
 
-export function createDisabledAllocationTaskConfig(config: JobConfig): JobConfig {
+export function createDisabledAllocationTaskConfig<T extends { enabled: boolean }>(config: T): T {
   return { ...config, enabled: false }
 }
 

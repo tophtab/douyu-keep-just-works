@@ -35,7 +35,9 @@
     "cron": "0 20 17,20,22,23 * * *",
     "giftScope": "glowStick",
     "participatingRoomIds": [123456],
-    "allocationMode": "weighted",
+    "capFilterEnabled": true,
+    "wsProbeExcludeRoomIds": [],
+    "allocationMode": "weighted_multiplier",
     "roomAllocations": {
       "123456": { "weight": 50 },
       "789012": { "weight": 50 }

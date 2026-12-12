@@ -200,3 +200,38 @@ test('WebUI config patch helper applies the authoritative full config response',
   assert.equal(result.config, fullConfig)
   assert.equal(result.fans, fans)
 })
+
+test('capacity-aware gift sends drop failed counts instead of carrying them forward', async () => {
+  const sends = []
+  const logs = []
+  let sendAttempt = 0
+  const { sendGifts } = loadTypeScriptModule('src/core/job-gift-utils.ts', {
+    './api': {
+      getDid: async roomId => `did-${roomId}`,
+      parseDyAndSidFromCookie: () => ({ sid: 'sid', dy: 'dy' }),
+      sendGift: async (_args, job) => {
+        sendAttempt += 1
+        sends.push(`${job.roomId}:${job.count}`)
+        if (sendAttempt === 1) {
+          throw new Error('first send failed')
+        }
+      },
+      sleep: async () => {},
+    },
+  })
+
+  await sendGifts({
+    jobs: {
+      1001: { roomId: 1001, giftId: 268, count: 2 },
+      1002: { roomId: 1002, giftId: 268, count: 3 },
+    },
+    cookie: 'cookie-redacted',
+    log: message => logs.push(message),
+    carryFailedCounts: false,
+  })
+
+  assert.deepEqual(sends, ['1001:2', '1002:3'])
+  assert.ok(logs.some(message => message.includes('丢弃2个荧光棒（上限模式不转给下一个房间）')))
+  assert.ok(logs.includes('任务执行完毕'))
+  assert.ok(logs.every(message => !message.includes('未赠送成功')))
+})

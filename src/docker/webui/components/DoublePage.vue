@@ -10,6 +10,7 @@ import TaskStatusCard from './TaskStatusCard.vue'
 
 const {
   applyDoubleRatioPreset,
+  doubleCapFilterEnabled,
   doubleCron,
   doubleCronPreviewText,
   doubleEmptyText,
@@ -18,6 +19,7 @@ const {
   doubleGiftScope,
   doubleModeHelp,
   doubleModel,
+  doubleProbeExcludeRoomIds,
   doubleRatioPreview,
   doubleTaskCard,
   doubleValueLabel,
@@ -77,7 +79,30 @@ const {
             <option value="2">
               按固定数量
             </option>
+            <option value="3">
+              按权重与倍率
+            </option>
           </select>
+        </div>
+        <div class="field-block">
+          <label class="field-label" for="double-cap-filter">按真实亲密度上限分配</label>
+          <select id="double-cap-filter" v-model="doubleCapFilterEnabled" name="double-cap-filter">
+            <option :value="true">
+              开启
+            </option>
+            <option :value="false">
+              关闭
+            </option>
+          </select>
+        </div>
+        <div class="field-block">
+          <label class="field-label" for="double-probe-exclude">WS 探测排除房间</label>
+          <input
+            id="double-probe-exclude"
+            v-model="doubleProbeExcludeRoomIds"
+            name="double-probe-exclude"
+            placeholder="逗号/空格/分号/换行分隔房间号"
+          >
         </div>
       </template>
       <template #actions>

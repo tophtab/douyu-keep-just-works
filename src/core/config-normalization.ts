@@ -1,6 +1,7 @@
 import {
   DEFAULT_COLLECT_GIFT_CRON,
   DEFAULT_DOUBLE_CARD_ALLOCATION_MODE,
+  DEFAULT_DOUBLE_CARD_CAP_FILTER_ENABLED,
   DEFAULT_DOUBLE_CARD_CRON,
   DEFAULT_DOUBLE_CARD_GIFT_SCOPE,
   DEFAULT_EXPIRING_GIFT_ALLOCATION_MODE,
@@ -19,6 +20,8 @@ import type {
   AllocationMode,
   CollectGiftConfig,
   DockerConfig,
+  DoubleCardAllocationConfig,
+  DoubleCardAllocationMode,
   DoubleCardConfig,
   DoubleCardGiftScope,
   ExpiringGiftConfig,
@@ -46,7 +49,14 @@ const KEEPALIVE_TASK_DEFAULTS: FanBackedTaskDefaults = {
   allocationMode: DEFAULT_KEEPALIVE_ALLOCATION_MODE,
 }
 
-const DOUBLE_CARD_TASK_DEFAULTS: FanBackedTaskDefaults = {
+interface DoubleCardTaskDefaults {
+  enabled: boolean
+  cron: string
+  allocationMode: DoubleCardAllocationMode
+  resolveMissingWeight?: (index: number) => number
+}
+
+const DOUBLE_CARD_TASK_DEFAULTS: DoubleCardTaskDefaults = {
   enabled: false,
   cron: DEFAULT_DOUBLE_CARD_CRON,
   allocationMode: DEFAULT_DOUBLE_CARD_ALLOCATION_MODE,
@@ -117,6 +127,21 @@ function normalizeAllocation(config: UnknownRecord | undefined, defaults: FanBac
     : normalizeWeightedAllocations(source, defaults.resolveMissingWeight || (() => 1))
 }
 
+function normalizeDoubleCardAllocationMode(config: UnknownRecord | undefined, fallback: DoubleCardAllocationMode): DoubleCardAllocationMode {
+  const mode = config?.allocationMode
+  return mode === 'weighted' || mode === 'fixed' || mode === 'weighted_multiplier' ? mode : fallback
+}
+
+function normalizeDoubleCardAllocation(config: UnknownRecord | undefined, defaults: DoubleCardTaskDefaults): DoubleCardAllocationConfig {
+  const allocationMode = normalizeDoubleCardAllocationMode(config, defaults.allocationMode)
+  const source = asRecord(config?.roomAllocations) || {}
+  if (allocationMode === 'fixed') {
+    return normalizeFixedAllocations(source)
+  }
+  const weighted = normalizeWeightedAllocations(source, defaults.resolveMissingWeight || (() => 1))
+  return { allocationMode, roomAllocations: weighted.roomAllocations }
+}
+
 function createAllocationForFans(config: JobConfig | undefined, fans: Fans[], defaults: FanBackedTaskDefaults): GiftAllocationConfig {
   const allocationMode = config?.allocationMode || defaults.allocationMode
   if (allocationMode === 'fixed') {
@@ -140,6 +165,39 @@ function createAllocationForFans(config: JobConfig | undefined, fans: Fans[], de
     }
   })
   return { allocationMode, roomAllocations }
+}
+
+function createDoubleCardAllocationForFans(
+  config: Pick<DoubleCardConfig, 'allocationMode' | 'roomAllocations'> | undefined,
+  fans: Fans[],
+  defaults: DoubleCardTaskDefaults,
+): DoubleCardAllocationConfig {
+  const allocationMode = config?.allocationMode || defaults.allocationMode
+  if (allocationMode === 'fixed') {
+    const roomAllocations: FixedAllocationConfig['roomAllocations'] = {}
+    for (const fan of fans) {
+      const configured = config && config.allocationMode === 'fixed'
+        ? config.roomAllocations[String(fan.roomId)]
+        : undefined
+      roomAllocations[String(fan.roomId)] = {
+        count: configured && 'count' in configured ? configured.count : 1,
+      }
+    }
+    return { allocationMode: 'fixed', roomAllocations }
+  }
+
+  const roomAllocations: WeightedAllocationConfig['roomAllocations'] = {}
+  fans.forEach((fan, index) => {
+    const configured = config && config.allocationMode !== 'fixed'
+      ? config.roomAllocations[String(fan.roomId)]
+      : undefined
+    roomAllocations[String(fan.roomId)] = {
+      weight: configured && 'weight' in configured
+        ? configured.weight
+        : (defaults.resolveMissingWeight?.(index) ?? 1),
+    }
+  })
+  return { allocationMode: allocationMode === 'weighted' ? 'weighted' : 'weighted_multiplier', roomAllocations }
 }
 
 function normalizeFanBackedTaskConfig(rawConfig: unknown, defaults: FanBackedTaskDefaults): JobConfig {
@@ -225,6 +283,15 @@ function normalizeParticipatingRoomIds(config: UnknownRecord | undefined): numbe
   return []
 }
 
+function normalizeExcludeRoomIds(value: unknown): number[] {
+  if (!Array.isArray(value)) {
+    return []
+  }
+  return Array.from(new Set(value
+    .map(item => Number(item))
+    .filter(item => Number.isInteger(item) && item > 0)))
+}
+
 function normalizeThresholdHours(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
     ? value
@@ -250,7 +317,9 @@ export function createDefaultDoubleCardConfig(fans: Fans[]): DoubleCardConfig {
     cron: DEFAULT_DOUBLE_CARD_CRON,
     giftScope: DEFAULT_DOUBLE_CARD_GIFT_SCOPE,
     participatingRoomIds: [],
-    ...createAllocationForFans(undefined, fans, DOUBLE_CARD_TASK_DEFAULTS),
+    capFilterEnabled: DEFAULT_DOUBLE_CARD_CAP_FILTER_ENABLED,
+    wsProbeExcludeRoomIds: [],
+    ...createDoubleCardAllocationForFans(undefined, fans, DOUBLE_CARD_TASK_DEFAULTS),
   }
 }
 
@@ -264,7 +333,9 @@ export function reconcileDoubleCardConfig(config: DoubleCardConfig | undefined, 
     cron: config.cron || DEFAULT_DOUBLE_CARD_CRON,
     giftScope: config.giftScope,
     participatingRoomIds: config.participatingRoomIds.filter(roomId => fanRoomIds.has(roomId)),
-    ...createAllocationForFans(config, fans, DOUBLE_CARD_TASK_DEFAULTS),
+    capFilterEnabled: typeof config.capFilterEnabled === 'boolean' ? config.capFilterEnabled : DEFAULT_DOUBLE_CARD_CAP_FILTER_ENABLED,
+    wsProbeExcludeRoomIds: normalizeExcludeRoomIds(config.wsProbeExcludeRoomIds),
+    ...createDoubleCardAllocationForFans(config, fans, DOUBLE_CARD_TASK_DEFAULTS),
   }
 }
 
@@ -296,7 +367,9 @@ function normalizeDoubleCardConfig(rawConfig: unknown): DoubleCardConfig {
     cron: normalizeString(config?.cron) || DEFAULT_DOUBLE_CARD_CRON,
     giftScope: normalizeDoubleCardGiftScope(config?.giftScope),
     participatingRoomIds: normalizeParticipatingRoomIds(config),
-    ...normalizeAllocation(config, DOUBLE_CARD_TASK_DEFAULTS),
+    capFilterEnabled: typeof config?.capFilterEnabled === 'boolean' ? config.capFilterEnabled : DEFAULT_DOUBLE_CARD_CAP_FILTER_ENABLED,
+    wsProbeExcludeRoomIds: normalizeExcludeRoomIds(config?.wsProbeExcludeRoomIds),
+    ...normalizeDoubleCardAllocation(config, DOUBLE_CARD_TASK_DEFAULTS),
   }
 }
 

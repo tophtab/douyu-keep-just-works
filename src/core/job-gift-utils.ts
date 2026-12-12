@@ -83,6 +83,8 @@ export async function sendGifts(options: {
   giftLabel?: string
   completionLabel?: string
   resolveDid?: RoomDidResolver
+  /** 上限感知分配时传 false：失败数量不转给下一个房间，避免把下一个房间推过上限 */
+  carryFailedCounts?: boolean
 }): Promise<void> {
   const {
     jobs,
@@ -91,6 +93,7 @@ export async function sendGifts(options: {
     giftLabel = '荧光棒',
     completionLabel = '任务',
     resolveDid: providedResolveDid,
+    carryFailedCounts = true,
   } = options
   let args: SendGiftRequestArgs
   try {
@@ -113,8 +116,12 @@ export async function sendGifts(options: {
       failedNumber = 0
       log(`赠送${item.roomId}房间${item.count}个${giftLabel}成功`)
     } catch (error) {
-      failedNumber += item.count
-      log(`${item.roomId}房间赠送失败: ${error}, ${item.count}个${giftLabel}自动移交给下一个房间`)
+      if (carryFailedCounts) {
+        failedNumber += item.count
+        log(`${item.roomId}房间赠送失败: ${error}, ${item.count}个${giftLabel}自动移交给下一个房间`)
+      } else {
+        log(`${item.roomId}房间赠送失败: ${error}, 丢弃${item.count}个${giftLabel}（上限模式不转给下一个房间）`)
+      }
     }
     if (index < sendJobs.length - 1) {
       await sleep(2000)

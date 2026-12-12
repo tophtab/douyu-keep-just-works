@@ -67,6 +67,8 @@ amd64/arm64 Docker 镜像，再自动构建飞牛安装包并上传到该 tag �
 
 纯 vibe coding，能用就行。（出自 Todd Howard 超级小陶）
 
+![It just works](assets/it-just-works.jpg)
+
 ## 声明
 
 本项目仅供个人学习、技术研究与非商业性技术交流使用，仅提供代码与部署方式参考。

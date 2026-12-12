@@ -50,6 +50,8 @@ export interface ExpiringGiftSelection {
   earliestExpireTime?: number
   giftCounts: Record<string, number>
   giftNames: Record<string, string>
+  /** 每个礼物 ID 的基础亲密度（同 ID 多行取最大值） */
+  giftIntimacies: Record<string, number>
 }
 
 export interface LoginCookiesConfig {
@@ -157,6 +159,7 @@ export interface YubaStatusResponse {
 }
 
 export type AllocationMode = 'weighted' | 'fixed'
+export type DoubleCardAllocationMode = AllocationMode | 'weighted_multiplier'
 
 export interface WeightedRoomAllocation {
   weight: number
@@ -176,7 +179,14 @@ export interface FixedAllocationConfig {
   roomAllocations: Record<string, FixedRoomAllocation>
 }
 
+export interface WeightedMultiplierAllocationConfig {
+  allocationMode: 'weighted_multiplier'
+  roomAllocations: Record<string, WeightedRoomAllocation>
+}
+
 export type GiftAllocationConfig = WeightedAllocationConfig | FixedAllocationConfig
+
+export type DoubleCardAllocationConfig = GiftAllocationConfig | WeightedMultiplierAllocationConfig
 
 export interface GiftSendJob {
   roomId: number
@@ -203,9 +213,13 @@ export interface ScheduledTaskConfig {
 
 export type JobConfig = ScheduledTaskConfig & GiftAllocationConfig
 
-export type DoubleCardConfig = JobConfig & {
+export type DoubleCardConfig = ScheduledTaskConfig & DoubleCardAllocationConfig & {
   giftScope: DoubleCardGiftScope
   participatingRoomIds: number[]
+  /** 按真实亲密度上限分配；关闭后走原有分配逻辑 */
+  capFilterEnabled: boolean
+  /** 仅排除 WS 上限探测房间，不影响送礼房间 */
+  wsProbeExcludeRoomIds: number[]
 }
 
 export type ExpiringGiftConfig = JobConfig & {

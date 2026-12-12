@@ -80,7 +80,9 @@ export function validateDoubleCardConfig(input: DoubleCardConfig | unknown): str
   if (!config) {
     return 'doubleCard 配置无效'
   }
-  const error = validateJobConfig('doubleCard', config)
+  const error = config.allocationMode === 'weighted_multiplier'
+    ? validateJobConfig('doubleCard', { ...config, allocationMode: 'weighted' })
+    : validateJobConfig('doubleCard', config)
   if (error) {
     return error
   }
@@ -93,12 +95,24 @@ export function validateDoubleCardConfig(input: DoubleCardConfig | unknown): str
   if (config.giftScope !== undefined && config.giftScope !== 'glowStick' && config.giftScope !== 'limitedTime') {
     return 'doubleCard 礼物范围无效'
   }
+  if (config.capFilterEnabled !== undefined && typeof config.capFilterEnabled !== 'boolean') {
+    return 'doubleCard 亲密度上限分配开关无效'
+  }
+  if (config.wsProbeExcludeRoomIds !== undefined) {
+    if (!Array.isArray(config.wsProbeExcludeRoomIds)) {
+      return 'doubleCard WS 探测排除房间无效'
+    }
+    if (config.wsProbeExcludeRoomIds.some(roomId => !Number.isInteger(Number(roomId)) || Number(roomId) <= 0)) {
+      return 'doubleCard WS 探测排除房间无效'
+    }
+  }
 
   const allocationSource = asRecord(config.roomAllocations)!
   const participatingRoomIds = Array.isArray(config.participatingRoomIds)
     ? config.participatingRoomIds.map(String)
     : []
-  if (config.allocationMode === 'weighted' && participatingRoomIds.length > 0) {
+  const usesWeights = config.allocationMode === 'weighted' || config.allocationMode === 'weighted_multiplier'
+  if (usesWeights && participatingRoomIds.length > 0) {
     const totalWeight = participatingRoomIds.reduce((sum, roomId) => {
       const item = asRecord(allocationSource[roomId])
       return sum + (typeof item?.weight === 'number' ? item.weight : 0)

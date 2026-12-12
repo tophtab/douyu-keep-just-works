@@ -1,5 +1,5 @@
 import { DEFAULT_GIFT_ID } from './task-defaults'
-import type { FixedAllocationConfig, GiftAllocationConfig, GiftSendJobs, WeightedAllocationConfig } from './types'
+import type { DoubleCardAllocationConfig, FixedAllocationConfig, GiftSendJobs, WeightedAllocationConfig } from './types'
 
 function createGiftSendJobs(entries: Array<{ roomId: number; count: number }>): GiftSendJobs {
   return entries.reduce((jobs, entry) => {
@@ -63,7 +63,7 @@ export function computeGiftCountOfProportion(number: number, roomAllocations: We
   return createGiftSendJobs(allocations)
 }
 
-function selectActiveAllocations(config: GiftAllocationConfig, activeRoomIds: Set<string>): GiftAllocationConfig {
+function selectActiveAllocations(config: DoubleCardAllocationConfig, activeRoomIds: Set<string>): DoubleCardAllocationConfig {
   if (config.allocationMode === 'fixed') {
     return {
       allocationMode: 'fixed',
@@ -78,7 +78,7 @@ function selectActiveAllocations(config: GiftAllocationConfig, activeRoomIds: Se
 
 export function computeGiftCountWithDoubleCard(
   number: number,
-  allocation: GiftAllocationConfig,
+  allocation: DoubleCardAllocationConfig,
   doubleCardRooms: Record<string, boolean>,
 ): GiftSendJobs | null {
   const activeRoomIds = new Set(Object.entries(doubleCardRooms).filter(([, active]) => active).map(([roomId]) => roomId))
@@ -90,7 +90,7 @@ export function computeGiftCountWithDoubleCard(
   if (activeRoomKeys.length === 1) {
     return createGiftSendJobs([{ roomId: Number(activeRoomKeys[0]), count: number }])
   }
-  return activeAllocation.allocationMode === 'weighted'
-    ? computeGiftCountOfProportion(number, activeAllocation.roomAllocations)
-    : computeGiftCountOfNumber(number, activeAllocation.roomAllocations)
+  return activeAllocation.allocationMode === 'fixed'
+    ? computeGiftCountOfNumber(number, activeAllocation.roomAllocations)
+    : computeGiftCountOfProportion(number, activeAllocation.roomAllocations)
 }

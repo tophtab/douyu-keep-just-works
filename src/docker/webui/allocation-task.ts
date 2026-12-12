@@ -1,8 +1,9 @@
-import type { AllocationMode, Fans, GiftAllocationConfig } from '../../core/types'
+import type { AllocationMode, DoubleCardAllocationConfig, DoubleCardAllocationMode, Fans, GiftAllocationConfig } from '../../core/types'
 import type { FanDisplayRow } from './fan-display'
 import { buildFanDisplayRows } from './fan-display'
 
 export type AllocationTaskModel = 1 | 2
+export type DoubleCardAllocationTaskModel = 1 | 2 | 3
 
 export interface AllocationFanRow extends FanDisplayRow {
   value: number
@@ -22,6 +23,31 @@ export function allocationModeToModel(mode: unknown, defaultMode: AllocationMode
 
 export function modelToAllocationMode(model: AllocationTaskModel): AllocationMode {
   return model === 1 ? 'weighted' : 'fixed'
+}
+
+export function doubleAllocationModeToModel(mode: unknown, defaultMode: DoubleCardAllocationMode): DoubleCardAllocationTaskModel {
+  const normalized = mode === 'weighted' || mode === 'fixed' || mode === 'weighted_multiplier' ? mode : defaultMode
+  if (normalized === 'fixed') {
+    return 2
+  }
+  return normalized === 'weighted_multiplier' ? 3 : 1
+}
+
+export function buildDoubleAllocationConfig(rows: AllocationFanRow[], model: DoubleCardAllocationTaskModel): DoubleCardAllocationConfig {
+  if (model === 2) {
+    return {
+      allocationMode: 'fixed',
+      roomAllocations: Object.fromEntries(rows.map(row => [String(row.roomId), { count: Number(row.value || 0) }])),
+    }
+  }
+  return {
+    allocationMode: model === 3 ? 'weighted_multiplier' : 'weighted',
+    roomAllocations: Object.fromEntries(rows.map(row => [String(row.roomId), { weight: Number(row.value || 0) }])),
+  }
+}
+
+export function getDoubleAllocationValueLabel(model: DoubleCardAllocationTaskModel): string {
+  return model === 2 ? '数量' : '权重'
 }
 
 export function buildAllocationFanRows<TFan extends Fans, TExtra extends object = Record<string, never>>(

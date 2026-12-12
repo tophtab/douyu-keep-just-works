@@ -80,11 +80,52 @@ test('gift task helpers separate participating allocation intent from runtime se
   assert.deepEqual(JSON.parse(JSON.stringify(buildGiftSendGroups({
     giftCounts: { 268: 4, 999: 2 },
     giftNames: { 268: '荧光棒' },
+    giftIntimacies: { 268: 6 },
   }))), [
-    { giftId: 268, giftName: '荧光棒', giftCount: 4 },
-    { giftId: 999, giftName: '未知礼物', giftCount: 2 },
+    { giftId: 268, giftName: '荧光棒', giftCount: 4, intimacy: 6 },
+    { giftId: 999, giftName: '未知礼物', giftCount: 2, intimacy: 0 },
   ])
 
   assert.equal(hasActiveDoubleCardRoom({ 1001: false, 1002: true }), true)
   assert.equal(hasActiveDoubleCardRoom({ 1001: false, 1002: false }), false)
+})
+
+test('gift task helpers keep backpack intimacy per gift group', () => {
+  const {
+    buildGiftSendGroups,
+    buildParticipatingAllocation,
+    selectExpiringGiftCandidates,
+  } = loadGiftTaskModule()
+
+  assert.deepEqual(JSON.parse(JSON.stringify(buildParticipatingAllocation({
+    enabled: true,
+    cron: '0 0 8 * * 3',
+    giftScope: 'glowStick',
+    participatingRoomIds: [1001],
+    capFilterEnabled: true,
+    wsProbeExcludeRoomIds: [],
+    allocationMode: 'weighted_multiplier',
+    roomAllocations: { 1001: { weight: 3 }, 1002: { weight: 9 } },
+  }))), {
+    allocationMode: 'weighted_multiplier',
+    roomAllocations: { 1001: { weight: 3 } },
+  })
+
+  const status = {
+    totalRows: 3,
+    glowStickCount: 0,
+    rows: [
+      { giftId: 268, name: '荧光棒', count: 2, intimacy: 6, expireTime: 1000, batchInfoPresent: false, isValuable: false, price: 0 },
+      { giftId: 268, name: '荧光棒', count: 1, intimacy: 9, expireTime: 2000, batchInfoPresent: false, isValuable: false, price: 0 },
+      { giftId: 999, name: '礼物九', count: 4, intimacy: 0, expireTime: 3000, batchInfoPresent: false, isValuable: false, price: 0 },
+    ],
+  }
+  const selection = selectExpiringGiftCandidates(status, { thresholdHours: Number.POSITIVE_INFINITY, includeAllExpiring: true })
+  assert.deepEqual(JSON.parse(JSON.stringify(selection.giftCounts)), { 268: 3, 999: 4 })
+  assert.deepEqual(JSON.parse(JSON.stringify(selection.giftIntimacies)), { 268: 9, 999: 0 })
+
+  assert.deepEqual(JSON.parse(JSON.stringify(buildGiftSendGroups(selection))), [
+    { giftId: 268, giftName: '荧光棒', giftCount: 3, intimacy: 9 },
+    { giftId: 999, giftName: '礼物九', giftCount: 4, intimacy: 0 },
+  ])
 })

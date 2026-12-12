@@ -1,4 +1,4 @@
-import type { AllocationMode, DockerConfig, DoubleCardGiftScope, ThemeMode, YubaCheckInMode } from './types'
+import type { AllocationMode, DockerConfig, DoubleCardAllocationMode, DoubleCardGiftScope, ThemeMode, YubaCheckInMode } from './types'
 
 export const DEFAULT_COLLECT_GIFT_CRON = '0 10 3,5 * * *'
 export const DEFAULT_KEEPALIVE_CRON = '0 0 8 * * 3'
@@ -9,8 +9,9 @@ export const DEFAULT_PUSH_REPORT_CRON = '0 0 9 * * *'
 export const DEFAULT_PUSH_CHANNEL_MODE: 'card' | 'text' = 'card'
 
 export const DEFAULT_KEEPALIVE_ALLOCATION_MODE: AllocationMode = 'fixed'
-export const DEFAULT_DOUBLE_CARD_ALLOCATION_MODE: AllocationMode = 'weighted'
+export const DEFAULT_DOUBLE_CARD_ALLOCATION_MODE: DoubleCardAllocationMode = 'weighted_multiplier'
 export const DEFAULT_EXPIRING_GIFT_ALLOCATION_MODE: AllocationMode = 'weighted'
+export const DEFAULT_DOUBLE_CARD_CAP_FILTER_ENABLED = true
 export const DEFAULT_EXPIRING_GIFT_THRESHOLD_HOURS = 24
 
 export const DEFAULT_THEME_MODE: ThemeMode = 'system'
@@ -40,6 +41,8 @@ export function createDefaultRawDockerConfig(): DockerConfig {
       cron: DEFAULT_DOUBLE_CARD_CRON,
       giftScope: DEFAULT_DOUBLE_CARD_GIFT_SCOPE,
       participatingRoomIds: [],
+      capFilterEnabled: DEFAULT_DOUBLE_CARD_CAP_FILTER_ENABLED,
+      wsProbeExcludeRoomIds: [],
       allocationMode: DEFAULT_DOUBLE_CARD_ALLOCATION_MODE,
       roomAllocations: {},
     },

@@ -1,30 +1,28 @@
-import type { BackpackGiftRow, BackpackStatus, DoubleCardConfig, ExpiringGiftSelection, GiftAllocationConfig, GiftSendJobs } from './types'
+import type { BackpackGiftRow, BackpackStatus, DoubleCardAllocationConfig, DoubleCardConfig, ExpiringGiftSelection, GiftSendJobs } from './types'
 
 export interface GiftSendGroup {
   giftCount: number
   giftId: number
   giftName: string
+  /** 该礼物在背包里的基础亲密度 */
+  intimacy: number
 }
 
-export function buildParticipatingAllocation(config: DoubleCardConfig): GiftAllocationConfig {
+export function buildParticipatingAllocation(config: DoubleCardConfig): DoubleCardAllocationConfig {
   const participatingRoomIds = new Set(config.participatingRoomIds.map(String))
+  const roomAllocations = Object.fromEntries(Object.entries(config.roomAllocations).filter(([roomId]) => participatingRoomIds.has(roomId)))
   if (config.allocationMode === 'fixed') {
-    return {
-      allocationMode: 'fixed',
-      roomAllocations: Object.fromEntries(Object.entries(config.roomAllocations).filter(([roomId]) => participatingRoomIds.has(roomId))),
-    }
+    return { allocationMode: 'fixed', roomAllocations }
   }
-  return {
-    allocationMode: 'weighted',
-    roomAllocations: Object.fromEntries(Object.entries(config.roomAllocations).filter(([roomId]) => participatingRoomIds.has(roomId))),
-  }
+  return { allocationMode: config.allocationMode, roomAllocations }
 }
 
-export function buildGiftSendGroups(selection: Pick<ExpiringGiftSelection, 'giftCounts' | 'giftNames'>): GiftSendGroup[] {
+export function buildGiftSendGroups(selection: Pick<ExpiringGiftSelection, 'giftCounts' | 'giftNames' | 'giftIntimacies'>): GiftSendGroup[] {
   return Object.entries(selection.giftCounts).map(([giftIdText, giftCount]) => ({
     giftId: Number(giftIdText),
     giftName: selection.giftNames[giftIdText] || '未知礼物',
     giftCount,
+    intimacy: selection.giftIntimacies[giftIdText] || 0,
   }))
 }
 
@@ -78,12 +76,17 @@ export function selectExpiringGiftCandidates(status: BackpackStatus, options: {
 
   const giftCounts: Record<string, number> = {}
   const giftNames: Record<string, string> = {}
+  const giftIntimacies: Record<string, number> = {}
   let budgetCount = 0
   const expireTimes: number[] = []
   for (const row of candidates) {
+    const giftKey = String(row.giftId)
     budgetCount += row.count
-    giftCounts[String(row.giftId)] = (giftCounts[String(row.giftId)] || 0) + row.count
-    giftNames[String(row.giftId)] ||= row.name || '未知礼物'
+    giftCounts[giftKey] = (giftCounts[giftKey] || 0) + row.count
+    giftNames[giftKey] ||= row.name || '未知礼物'
+    if (Number.isFinite(row.intimacy)) {
+      giftIntimacies[giftKey] = Math.max(giftIntimacies[giftKey] || 0, row.intimacy)
+    }
     if (row.expireTime) {
       expireTimes.push(row.expireTime)
     }
@@ -99,5 +102,6 @@ export function selectExpiringGiftCandidates(status: BackpackStatus, options: {
     earliestExpireTime: expireTimes.length ? Math.min(...expireTimes) : undefined,
     giftCounts,
     giftNames,
+    giftIntimacies,
   }
 }

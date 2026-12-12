@@ -1,12 +1,12 @@
 import type { DoubleCardConfig, DoubleCardGiftScope, Fans, FanStatus } from '../../core/types'
 import { computed, ref } from 'vue'
-import { DEFAULT_DOUBLE_CARD_ALLOCATION_MODE, DEFAULT_DOUBLE_CARD_CRON, DEFAULT_DOUBLE_CARD_GIFT_SCOPE } from '../../core/task-defaults'
-import type { AllocationFanRow } from './allocation-task'
-import { allocationModeToModel, buildAllocationConfig, buildAllocationFanRows, buildParticipatingRoomIds, formatRatioPercent } from './allocation-task'
+import { DEFAULT_DOUBLE_CARD_ALLOCATION_MODE, DEFAULT_DOUBLE_CARD_CAP_FILTER_ENABLED, DEFAULT_DOUBLE_CARD_CRON, DEFAULT_DOUBLE_CARD_GIFT_SCOPE } from '../../core/task-defaults'
+import type { AllocationFanRow, DoubleCardAllocationTaskModel } from './allocation-task'
+import { buildAllocationFanRows, buildDoubleAllocationConfig, buildParticipatingRoomIds, doubleAllocationModeToModel, formatRatioPercent, getDoubleAllocationValueLabel } from './allocation-task'
 import { useCronPreview } from './composables/use-cron-preview'
 import { createFansBackedTaskPageState } from './fans-backed-task-page'
 import { createOverviewTaskCard, disableEnabledTask, refreshTaskSurface, saveEnabledTask, toggleEnabledTask, triggerFansBackedTask } from './task-page-actions'
-import { createDisabledAllocationTaskConfig, createFanListEmptyText, createTaskConfigAccessor, getAllocationValueLabel, hasFanTaskTableRows, isScheduledTaskReady, isTaskEnabled } from './task-shared'
+import { createDisabledAllocationTaskConfig, createFanListEmptyText, createTaskConfigAccessor, hasFanTaskTableRows, isScheduledTaskReady, isTaskEnabled } from './task-shared'
 import { showToast } from './toast'
 import type { CookieSourceConfig, TaskRunStatus } from './task-shared'
 
@@ -33,8 +33,10 @@ const taskPage = createFansBackedTaskPageState<DoubleOverview, RawDoubleConfig, 
 const { fans, fansListError, fansListLoaded, managedConfig, managedLoading, overview, rawConfig } = taskPage
 const doubleEnabled = ref(false)
 const doubleCron = ref(DEFAULT_DOUBLE_CARD_CRON)
-const doubleModel = ref<1 | 2>(allocationModeToModel(DEFAULT_DOUBLE_CARD_ALLOCATION_MODE, DEFAULT_DOUBLE_CARD_ALLOCATION_MODE))
+const doubleModel = ref<DoubleCardAllocationTaskModel>(doubleAllocationModeToModel(DEFAULT_DOUBLE_CARD_ALLOCATION_MODE, DEFAULT_DOUBLE_CARD_ALLOCATION_MODE))
 const doubleGiftScope = ref<DoubleCardGiftScope>(DEFAULT_DOUBLE_CARD_GIFT_SCOPE)
+const doubleCapFilterEnabled = ref(DEFAULT_DOUBLE_CARD_CAP_FILTER_ENABLED)
+const doubleProbeExcludeRoomIds = ref('')
 const fanRows = ref<DoubleFanRow[]>([])
 const { cronPreviewText: doubleCronPreviewText, ensureCronPreview, loadCronPreview: loadDoubleCronPreview } = useCronPreview(() => doubleCron.value)
 
@@ -43,12 +45,14 @@ const DOUBLE_CONFIG_FALLBACK: DoubleCardConfig = {
   cron: DEFAULT_DOUBLE_CARD_CRON,
   giftScope: DEFAULT_DOUBLE_CARD_GIFT_SCOPE,
   participatingRoomIds: [],
+  capFilterEnabled: DEFAULT_DOUBLE_CARD_CAP_FILTER_ENABLED,
+  wsProbeExcludeRoomIds: [],
   allocationMode: DEFAULT_DOUBLE_CARD_ALLOCATION_MODE,
   roomAllocations: {},
 }
 
-function normalizeModel(mode: unknown): 1 | 2 {
-  return allocationModeToModel(mode, DEFAULT_DOUBLE_CARD_ALLOCATION_MODE)
+export function normalizeModel(mode: unknown): DoubleCardAllocationTaskModel {
+  return doubleAllocationModeToModel(mode, DEFAULT_DOUBLE_CARD_ALLOCATION_MODE)
 }
 
 function normalizeGiftScope(scope: unknown): DoubleCardGiftScope {
@@ -66,7 +70,8 @@ function buildFanRows(nextFans: DoubleFan[], config: DoubleCardConfig): DoubleFa
   const model = normalizeModel(config.allocationMode)
   const participatingRoomIds = new Set(config.participatingRoomIds)
   return buildAllocationFanRows(nextFans, {
-    model,
+    // 按权重与倍率复用按权重的行读取：保存的仍是用户填写的权重
+    model: model === 3 ? 1 : model,
     roomAllocations: config.roomAllocations,
     defaultValue: () => 1,
     extra: fan => ({
@@ -81,6 +86,8 @@ function applyDoubleConfig(config: DoubleCardConfig): void {
   doubleCron.value = config.cron || DEFAULT_DOUBLE_CARD_CRON
   doubleModel.value = normalizeModel(config.allocationMode)
   doubleGiftScope.value = normalizeGiftScope(config.giftScope)
+  doubleCapFilterEnabled.value = config.capFilterEnabled !== false
+  doubleProbeExcludeRoomIds.value = (config.wsProbeExcludeRoomIds || []).join(', ')
   fanRows.value = buildFanRows(fans.value, config)
   void ensureCronPreview()
 }
@@ -90,14 +97,30 @@ function applyResourceState(): void {
   applyDoubleConfig(getDoubleConfig())
 }
 
-function buildDoublePayload(): DoubleCardConfig {
+function buildDoublePayload(excludeRoomIds: number[]): DoubleCardConfig {
   return {
     enabled: true,
     cron: doubleCron.value.trim(),
     giftScope: doubleGiftScope.value,
     participatingRoomIds: buildParticipatingRoomIds(fanRows.value),
-    ...buildAllocationConfig(fanRows.value, doubleModel.value),
+    capFilterEnabled: doubleCapFilterEnabled.value,
+    wsProbeExcludeRoomIds: excludeRoomIds,
+    ...buildDoubleAllocationConfig(fanRows.value, doubleModel.value),
   }
+}
+
+/** 逗号/空格/分号/换行分隔的房间号；有非法 token 时返回 null。 */
+export function parseProbeExcludeRoomIds(text: string): number[] | null {
+  const tokens = text.split(/[\s,;，；、]+/).filter(Boolean)
+  const roomIds: number[] = []
+  for (const token of tokens) {
+    const roomId = Number(token)
+    if (!Number.isInteger(roomId) || roomId <= 0) {
+      return null
+    }
+    roomIds.push(roomId)
+  }
+  return Array.from(new Set(roomIds))
 }
 
 function formatDoubleRoomCount(currentOverview: DoubleOverview | null, rows: DoubleFanRow[]): string {
@@ -114,8 +137,13 @@ async function refreshDoubleSurfaces(): Promise<void> {
 
 async function saveDoubleConfig(options?: { revertCheckboxOnError?: boolean }): Promise<void> {
   doubleEnabled.value = true
-  const nextConfig = buildDoublePayload()
-  if (nextConfig.allocationMode === 'weighted') {
+  const excludeRoomIds = parseProbeExcludeRoomIds(doubleProbeExcludeRoomIds.value)
+  if (excludeRoomIds === null) {
+    showToast('WS 探测排除房间格式无效：请填写正整数房间号，用逗号/空格/分号/换行分隔', false)
+    return
+  }
+  const nextConfig = buildDoublePayload(excludeRoomIds)
+  if (nextConfig.allocationMode === 'weighted' || nextConfig.allocationMode === 'weighted_multiplier') {
     const participatingRoomIds = nextConfig.participatingRoomIds.map(String)
     const totalWeight = participatingRoomIds.reduce((sum, roomId) => sum + Number(nextConfig.roomAllocations[roomId]?.weight || 0), 0)
     if (participatingRoomIds.length > 0 && totalWeight <= 0) {
@@ -142,6 +170,8 @@ async function disableDoubleConfig(): Promise<void> {
         ...createDisabledAllocationTaskConfig(currentConfig),
         giftScope: normalizeGiftScope(currentConfig.giftScope),
         participatingRoomIds: currentConfig.participatingRoomIds,
+        capFilterEnabled: currentConfig.capFilterEnabled !== false,
+        wsProbeExcludeRoomIds: currentConfig.wsProbeExcludeRoomIds || [],
       },
     },
     successMessage: '双倍任务已停用',
@@ -184,19 +214,20 @@ export function useDoubleTaskPage() {
   })
 
   const showDoubleTable = computed(() => hasFanTaskTableRows(rawConfig.value, fanRows.value.length))
-  const doubleValueLabel = computed(() => getAllocationValueLabel(doubleModel.value))
-  const showDoubleRatioTools = computed(() => doubleModel.value === 1)
+  const doubleValueLabel = computed(() => getDoubleAllocationValueLabel(doubleModel.value))
+  const showDoubleRatioTools = computed(() => doubleModel.value !== 2)
   const doubleModeHelp = computed(() => {
     if (managedLoading.value && !fanRows.value.length) {
       return '正在同步双倍任务配置。'
     }
-    if (!fanRows.value.length) {
-      return '按权重模式会在当前开双倍的房间之间重新分配。'
-    }
-    if (doubleModel.value === 2) {
-      return '按固定数量时，会只在当前开双倍的房间里使用你填写的数量。没有房间开双倍时本次不送；只有 1 个房间开双倍时本次全部送给它。'
-    }
-    return ''
+    const modeText = doubleModel.value === 2
+      ? '按固定数量时只送配置的数量；超出今日上限的部分直接丢弃，不转给其他房间。'
+      : doubleModel.value === 3
+        ? '按权重与倍率模式会把你填写的权重乘以房间当前的亲密度获取倍率（fab/100），再按结果分配；超出今日上限的部分继续按有效权重转给还有容量的房间。'
+        : '按权重模式只使用你填写的权重；超出今日上限的部分继续按权重转给还有容量的房间。'
+    return doubleCapFilterEnabled.value
+      ? `${modeText}达到上限的房间本轮不送；剩余容量不足时会按当前模式裁剪，避免浪费。`
+      : `${modeText}已关闭真实上限分配，本次按原有逻辑分配。`
   })
 
   const doubleRatioPreview = computed(() => {
@@ -210,7 +241,7 @@ export function useDoubleTaskPage() {
       return fansListLoaded.value ? '当前没有可用于预览的粉丝牌房间。' : '粉丝牌列表加载后，这里会显示当前权重预览。'
     }
     if (doubleModel.value === 2) {
-      return '固定数量模式保留现有行为。如果你想平均分配，切回“按权重”后点击“平均权重”即可。'
+      return '固定数量模式保留现有行为。如果你想平均分配，切回“按权重”或“按权重与倍率”后点击“平均权重”即可。'
     }
 
     const enabledEntries = fanRows.value.filter(row => row.enabled)
@@ -226,7 +257,8 @@ export function useDoubleTaskPage() {
     const totalWeight = positiveEntries.reduce((sum, row) => sum + row.value, 0)
     const ratioText = positiveEntries.map(row => `${row.name}(${row.value})`).join(' / ')
     const percentText = positiveEntries.map(row => `${row.name} ${formatRatioPercent((row.value / totalWeight) * 100)}`).join(' / ')
-    return `当前权重：${ratioText}\n折算占比：${percentText}`
+    const multiplierNote = doubleModel.value === 3 ? '\n实际分配还会乘以每个房间当前的亲密度获取倍率。' : ''
+    return `当前权重：${ratioText}\n折算占比：${percentText}${multiplierNote}`
   })
 
   function handleDoubleToggle(): void {
@@ -234,7 +266,7 @@ export function useDoubleTaskPage() {
   }
 
   function applyDoubleRatioPreset(preset: 'equal' | 'level'): void {
-    if (doubleModel.value !== 1) {
+    if (doubleModel.value === 2) {
       showToast('当前不是按权重模式', false)
       return
     }
@@ -265,6 +297,7 @@ export function useDoubleTaskPage() {
 
   return {
     applyDoubleRatioPreset,
+    doubleCapFilterEnabled,
     doubleCron,
     doubleCronPreviewText,
     doubleEmptyText,
@@ -272,6 +305,7 @@ export function useDoubleTaskPage() {
     doubleFanRows: fanRows,
     doubleGiftScope,
     doubleModeHelp,
+    doubleProbeExcludeRoomIds,
     doubleModel,
     doubleRatioPreview,
     doubleTaskCard,

@@ -144,16 +144,15 @@ export async function isRoomLive(roomId: number): Promise<boolean> {
 
 /**
  * 选出可用来做 WS 上限探测的房间。
- * 硬排除：手动排除、最近一次观看、3 小时内有观看；软排除：3–24 小时内有观看。
+ * 硬排除：最近一次观看、3 小时内有观看；软排除：3–24 小时内有观看。
  * 候选只取关注列表中正在直播的房间，返回 Fisher-Yates 洗牌后的顺序。
  */
 export function selectProbeCandidates(options: {
   followed: FollowedRoom[]
   history: WatchHistoryEntry[]
-  excludeRoomIds: number[]
   rng?: () => number
 }): number[] {
-  const { followed, history, excludeRoomIds, rng = Math.random } = options
+  const { followed, history, rng = Math.random } = options
 
   const latestByRoom = new Map<number, number>()
   for (const entry of history) {
@@ -166,7 +165,7 @@ export function selectProbeCandidates(options: {
     }
   }
 
-  const excluded = new Set(excludeRoomIds)
+  const excluded = new Set<number>()
   const softExcluded = new Set<number>()
   let latestRoomId: number | undefined
   let latestElapsed = Number.POSITIVE_INFINITY

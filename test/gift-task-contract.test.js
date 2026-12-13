@@ -102,8 +102,6 @@ test('gift task helpers keep backpack intimacy per gift group', () => {
     cron: '0 0 8 * * 3',
     giftScope: 'glowStick',
     participatingRoomIds: [1001],
-    capFilterEnabled: true,
-    wsProbeExcludeRoomIds: [],
     allocationMode: 'weighted_multiplier',
     roomAllocations: { 1001: { weight: 3 }, 1002: { weight: 9 } },
   }))), {

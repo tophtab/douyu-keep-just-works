@@ -5,6 +5,12 @@ All notable changes to this project are documented here.
 This project follows a simple Keep a Changelog-style format and uses semantic
 version numbers. Docker release tags use the full version, such as `2.1.0`.
 
+## 3.13.4 - 2026-12-13
+
+### 修复
+
+- 亲密度上限探测不再要求房间处于直播状态：`blst` 与 `userRoomBuffInfo` 在离线房间同样可用。探测房间优先取观看历史中超过 12 小时未观看的房间，其次取关注列表中 12 小时内未观看过的房间，两组均不再按 `show_status` 过滤。
+
 ## 3.13.3 - 2026-12-13
 
 ### 变更

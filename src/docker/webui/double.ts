@@ -193,15 +193,17 @@ export function useDoubleTaskPage() {
     if (managedLoading.value && !fanRows.value.length) {
       return '正在同步双倍任务配置。'
     }
-    const modeText = doubleModel.value === 2
-      ? '按固定数量时只送配置的数量；超出今日上限的部分直接丢弃，不转给其他房间。'
+    return doubleModel.value === 2
+      ? '按配置数量赠送；超出亲密度上限的部分保留不赠送。'
       : doubleModel.value === 3
-        ? '按权重与倍率模式会优先把数量分给当前亲密度获取倍率（fab/100）最高的房间，同一倍率内再按你填写的权重分配；只有高倍率房间达到今日上限后，剩余数量才会转给下一档倍率的房间。'
-        : '按权重模式只使用你填写的权重；超出今日上限的部分继续按权重转给还有容量的房间。'
-    return `${modeText}达到上限的房间本轮不送；剩余容量不足时会按当前模式裁剪，避免浪费。`
+        ? '优先考虑倍率，倍率相同则按权重分配。'
+        : '按权重分配。'
   })
 
   const doubleRatioPreview = computed(() => {
+    if (doubleModel.value === 2) {
+      return ''
+    }
     if (managedLoading.value && !fanRows.value.length) {
       return '同步完成后，这里会显示当前权重预览。'
     }
@@ -211,10 +213,6 @@ export function useDoubleTaskPage() {
       }
       return fansListLoaded.value ? '当前没有可用于预览的粉丝牌房间。' : '粉丝牌列表加载后，这里会显示当前权重预览。'
     }
-    if (doubleModel.value === 2) {
-      return '固定数量模式保留现有行为。如果你想平均分配，切回“按权重”或“按权重与倍率”后点击“平均权重”即可。'
-    }
-
     const enabledEntries = fanRows.value.filter(row => row.enabled)
     if (!enabledEntries.length) {
       return '当前还没有勾选参与双倍的房间。'
@@ -228,8 +226,7 @@ export function useDoubleTaskPage() {
     const totalWeight = positiveEntries.reduce((sum, row) => sum + row.value, 0)
     const ratioText = positiveEntries.map(row => `${row.name}(${row.value})`).join(' / ')
     const percentText = positiveEntries.map(row => `${row.name} ${formatRatioPercent((row.value / totalWeight) * 100)}`).join(' / ')
-    const multiplierNote = doubleModel.value === 3 ? '\n实际分配还会乘以每个房间当前的亲密度获取倍率。' : ''
-    return `当前权重：${ratioText}\n折算占比：${percentText}${multiplierNote}`
+    return `当前权重：${ratioText}\n权重占比：${percentText}`
   })
 
   function handleDoubleToggle(): void {

@@ -196,7 +196,7 @@ export async function executeDoubleCardJob(config: DoubleCardConfig, cookie: str
           continue
         }
         jobs = result.jobs
-        log(`亲密度上限分配: 送礼 ${sumGiftCounts(jobs)} 个，裁剪房间 ${result.clippedRoomIds.join(',') || '无'}，满上限房间 ${result.fullRoomIds.join(',') || '无'}，丢弃 ${result.droppedCount} 个`)
+        log(`亲密度上限分配: 送礼 ${sumGiftCounts(jobs)} 个，裁剪房间 ${result.clippedRoomIds.join(',') || '无'}，满上限房间 ${result.fullRoomIds.join(',') || '无'}，保留 ${result.droppedCount} 个`)
       } else {
         jobs = computeGiftCountWithDoubleCard(group.giftCount, participatingAllocation, doubleCardRooms)
       }

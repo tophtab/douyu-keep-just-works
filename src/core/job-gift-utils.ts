@@ -120,7 +120,7 @@ export async function sendGifts(options: {
         failedNumber += item.count
         log(`${item.roomId}房间赠送失败: ${error}, ${item.count}个${giftLabel}自动移交给下一个房间`)
       } else {
-        log(`${item.roomId}房间赠送失败: ${error}, 丢弃${item.count}个${giftLabel}（上限模式不转给下一个房间）`)
+        log(`${item.roomId}房间赠送失败: ${error}, 保留${item.count}个${giftLabel}（上限模式不转给下一个房间）`)
       }
     }
     if (index < sendJobs.length - 1) {

@@ -231,7 +231,7 @@ test('capacity-aware gift sends drop failed counts instead of carrying them forw
   })
 
   assert.deepEqual(sends, ['1001:2', '1002:3'])
-  assert.ok(logs.some(message => message.includes('丢弃2个荧光棒（上限模式不转给下一个房间）')))
+  assert.ok(logs.some(message => message.includes('保留2个荧光棒（上限模式不转给下一个房间）')))
   assert.ok(logs.includes('任务执行完毕'))
   assert.ok(logs.every(message => !message.includes('未赠送成功')))
 })

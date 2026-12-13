@@ -1,7 +1,6 @@
-import type { Buffer } from 'node:buffer'
 import WebSocket from 'ws'
-import { DOUYU_USER_AGENT, getCookieValue } from './api'
-import { buildLoginVk, decodeDouyuMessages, encodeDouyuMessage, generateDouyuPacket, randomDeviceId } from './douyu-ws'
+import { DOUYU_USER_AGENT } from './api'
+import { buildDanmakuLoginPacket, decodeDouyuMessages, getMissingDanmakuLoginCookieKeys } from './douyu-ws'
 import type { Logger } from './types'
 
 /** 上限探测失败是因为登录态无效：不要继续换端口重试。 */
@@ -18,7 +17,7 @@ export interface FanCapEntry {
 
 export const FANS_CAP_WS_PORTS = [6671, 6674, 6672]
 const DEFAULT_PROBE_TIMEOUT_MS = 10000
-const LOGIN_ERROR_CODES = new Set([51, 4206])
+const LOGIN_ERROR_CODES = new Set([51, 207, 4206])
 
 function unescapeDouyuValue(value: string): string {
   return value.replace(/@S/g, '/').replace(/@A/g, '@')
@@ -69,43 +68,6 @@ export function parseBlstMessage(message: string): FanCapEntry[] {
   }
 
   return entries
-}
-
-function buildProbeLoginPacket(roomId: string, cookie: string): Buffer {
-  const deviceId = getCookieValue(cookie, 'acf_did') || getCookieValue(cookie, 'dy_did') || randomDeviceId()
-  const rt = String(Math.floor(Date.now() / 1000))
-  const params: Record<string, string> = {
-    type: 'loginreq',
-    roomid: roomId,
-    dfl: '',
-    devid: deviceId,
-    ct: '0',
-    pt: '2',
-    cvr: '0',
-    tvr: '7',
-    apd: '',
-    rt,
-    vk: buildLoginVk(rt, deviceId),
-    ver: '20220825',
-    aver: '218101901',
-    dmbt: 'chrome',
-    dmbv: '157',
-  }
-
-  const cookieMappings: Array<[string, string]> = [
-    ['acf_username', 'username'],
-    ['acf_auth_wl', 'password'],
-    ['acf_ltkid', 'ltkid'],
-    ['acf_biz', 'biz'],
-    ['acf_stk', 'stk'],
-    ['acf_dmjwt_token', 'jwt'],
-  ]
-  for (const [cookieKey, paramKey] of cookieMappings) {
-    const value = getCookieValue(cookie, cookieKey)
-    params[paramKey] = value || ''
-  }
-
-  return generateDouyuPacket(encodeDouyuMessage(params))
 }
 
 function readLoginFailure(message: string): string | null {
@@ -159,15 +121,30 @@ function connectForCaps(options: {
   }, timeoutMs)
 
   ws.on('open', () => {
-    ws.send(buildProbeLoginPacket(String(roomId), cookie))
+    ws.send(buildDanmakuLoginPacket(String(roomId), cookie))
   })
+
+  const authError = (text: string) => {
+    const missing = getMissingDanmakuLoginCookieKeys(cookie)
+    return new FansCapAuthError(missing.length > 0 ? `${text}，缺少 ${missing.join(', ')}` : text)
+  }
 
   ws.on('message', (data) => {
     for (const message of decodeDouyuMessages(data)) {
+      if (message.startsWith('type@=error')) {
+        const codeText = readDouyuField(message, 'code')
+        const code = codeText === undefined || codeText === '' ? undefined : Number(codeText)
+        if (code !== undefined && Number.isFinite(code) && LOGIN_ERROR_CODES.has(code)) {
+          finish(authError(`登录态无效(error ${code})`))
+        } else {
+          finish(new Error(`弹幕登录失败(error ${codeText || '未知'})`))
+        }
+        continue
+      }
       if (message.startsWith('type@=loginres')) {
         const failure = readLoginFailure(message)
         if (failure) {
-          finish(new FansCapAuthError(failure))
+          finish(authError(failure))
         }
         continue
       }

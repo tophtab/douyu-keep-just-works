@@ -194,7 +194,7 @@ export function useDoubleTaskPage() {
       return '正在同步双倍任务配置。'
     }
     return doubleModel.value === 2
-      ? '按配置数量赠送；超出亲密度上限的部分保留不赠送。'
+      ? '按配置数量赠送；超出亲密度上限的部分不赠送。'
       : doubleModel.value === 3
         ? '优先考虑倍率，倍率相同则按权重分配。'
         : '按权重分配。'

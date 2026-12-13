@@ -1,6 +1,6 @@
 import { GLOW_STICK_GIFT_ID, sleep } from './api'
 import { checkDoubleCard } from './double-card'
-import { scanFanCapSnapshot } from './double-card-cap'
+import { refreshFanCapToday, scanFanCapSnapshot } from './double-card-cap'
 import { errorMessage } from './errors'
 import { fetchRoomGainMultipliers } from './fans-buff'
 import { computeGiftCountWithDoubleCard } from './gift'
@@ -126,10 +126,8 @@ export async function executeDoubleCardJob(config: DoubleCardConfig, cookie: str
 
   log('双倍状态检测完成，检测到可执行房间，开始执行双倍赠送')
   const activeRoomIds = Object.keys(doubleCardRooms).filter(roomId => doubleCardRooms[roomId])
-  let capacityAware = config.capFilterEnabled !== false
-  let capSnapshot = capacityAware
-    ? await scanFanCapSnapshot({ cookie, log, excludeRoomIds: config.wsProbeExcludeRoomIds })
-    : null
+  let capacityAware = true
+  let capSnapshot = await scanFanCapSnapshot({ cookie, log })
   const gainMultipliers = capacityAware && capSnapshot
     ? await fetchRoomGainMultipliers(cookie, activeRoomIds.map(Number), log)
     : null
@@ -147,8 +145,8 @@ export async function executeDoubleCardJob(config: DoubleCardConfig, cookie: str
     if (!groupCapacityAware && capacityAware) {
       log(`${giftLabel}缺少基础亲密度，该礼物按原有逻辑分配`)
     }
-    if (groupCapacityAware && groupIndex > 0) {
-      const refreshed = await scanFanCapSnapshot({ cookie, log, excludeRoomIds: config.wsProbeExcludeRoomIds })
+    if (groupCapacityAware && groupIndex > 0 && capSnapshot) {
+      const refreshed = await refreshFanCapToday({ cookie, log, snapshot: capSnapshot })
       if (refreshed) {
         capSnapshot = refreshed
       } else {

@@ -21,7 +21,6 @@ test('selectProbeCandidates keeps only live followed rooms outside watch windows
     { roomId: 200, name: 'soft', showStatus: 1 },
     { roomId: 300, name: 'eligible', showStatus: 1 },
     { roomId: 400, name: 'offline', showStatus: 2 },
-    { roomId: 500, name: 'manual-exclude', showStatus: 1 },
   ]
   const history = [
     { roomId: 100, elapsedSeconds: 600 },
@@ -30,7 +29,7 @@ test('selectProbeCandidates keeps only live followed rooms outside watch windows
     { roomId: 700, elapsedSeconds: 4 * 24 * 3600 },
   ]
 
-  assert.deepEqual(candidateIds({ followed, history, excludeRoomIds: [500] }), [300])
+  assert.deepEqual(candidateIds({ followed, history }), [300])
 })
 
 test('selectProbeCandidates drops the most recent history room and stale history', () => {
@@ -42,16 +41,16 @@ test('selectProbeCandidates drops the most recent history room and stale history
   ]
 
   // 200 去重后取最早的 2 天前，是最新历史房间 → 硬排除；300 超出 28 天不进历史。
-  assert.deepEqual(candidateIds({ followed, history, excludeRoomIds: [] }), [300, 100])
+  assert.deepEqual(candidateIds({ followed, history }), [300, 100])
 })
 
 test('selectProbeCandidates returns every live candidate in shuffled order', () => {
   const followed = [1, 2, 3].map(roomId => ({ roomId, name: String(roomId), showStatus: 1 }))
-  const options = { followed, history: [], excludeRoomIds: [] }
+  const options = { followed, history: [] }
 
   assert.deepEqual(candidateIds({ ...options, rng: () => 0 }), [2, 3, 1])
   assert.deepEqual(candidateIds({ ...options, rng: () => 0.999 }), [1, 2, 3])
-  assert.deepEqual(candidateIds({ followed: [], history: [], excludeRoomIds: [] }), [])
+  assert.deepEqual(candidateIds({ followed: [], history: [] }), [])
 })
 
 test('getFollowedRooms pages until pageCount and stops on a page without new rooms', async () => {

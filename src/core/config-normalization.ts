@@ -1,7 +1,6 @@
 import {
   DEFAULT_COLLECT_GIFT_CRON,
   DEFAULT_DOUBLE_CARD_ALLOCATION_MODE,
-  DEFAULT_DOUBLE_CARD_CAP_FILTER_ENABLED,
   DEFAULT_DOUBLE_CARD_CRON,
   DEFAULT_DOUBLE_CARD_GIFT_SCOPE,
   DEFAULT_EXPIRING_GIFT_ALLOCATION_MODE,
@@ -283,15 +282,6 @@ function normalizeParticipatingRoomIds(config: UnknownRecord | undefined): numbe
   return []
 }
 
-function normalizeExcludeRoomIds(value: unknown): number[] {
-  if (!Array.isArray(value)) {
-    return []
-  }
-  return Array.from(new Set(value
-    .map(item => Number(item))
-    .filter(item => Number.isInteger(item) && item > 0)))
-}
-
 function normalizeThresholdHours(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
     ? value
@@ -317,8 +307,6 @@ export function createDefaultDoubleCardConfig(fans: Fans[]): DoubleCardConfig {
     cron: DEFAULT_DOUBLE_CARD_CRON,
     giftScope: DEFAULT_DOUBLE_CARD_GIFT_SCOPE,
     participatingRoomIds: [],
-    capFilterEnabled: DEFAULT_DOUBLE_CARD_CAP_FILTER_ENABLED,
-    wsProbeExcludeRoomIds: [],
     ...createDoubleCardAllocationForFans(undefined, fans, DOUBLE_CARD_TASK_DEFAULTS),
   }
 }
@@ -333,8 +321,6 @@ export function reconcileDoubleCardConfig(config: DoubleCardConfig | undefined, 
     cron: config.cron || DEFAULT_DOUBLE_CARD_CRON,
     giftScope: config.giftScope,
     participatingRoomIds: config.participatingRoomIds.filter(roomId => fanRoomIds.has(roomId)),
-    capFilterEnabled: typeof config.capFilterEnabled === 'boolean' ? config.capFilterEnabled : DEFAULT_DOUBLE_CARD_CAP_FILTER_ENABLED,
-    wsProbeExcludeRoomIds: normalizeExcludeRoomIds(config.wsProbeExcludeRoomIds),
     ...createDoubleCardAllocationForFans(config, fans, DOUBLE_CARD_TASK_DEFAULTS),
   }
 }
@@ -367,8 +353,6 @@ function normalizeDoubleCardConfig(rawConfig: unknown): DoubleCardConfig {
     cron: normalizeString(config?.cron) || DEFAULT_DOUBLE_CARD_CRON,
     giftScope: normalizeDoubleCardGiftScope(config?.giftScope),
     participatingRoomIds: normalizeParticipatingRoomIds(config),
-    capFilterEnabled: typeof config?.capFilterEnabled === 'boolean' ? config.capFilterEnabled : DEFAULT_DOUBLE_CARD_CAP_FILTER_ENABLED,
-    wsProbeExcludeRoomIds: normalizeExcludeRoomIds(config?.wsProbeExcludeRoomIds),
     ...normalizeDoubleCardAllocation(config, DOUBLE_CARD_TASK_DEFAULTS),
   }
 }

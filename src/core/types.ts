@@ -216,10 +216,6 @@ export type JobConfig = ScheduledTaskConfig & GiftAllocationConfig
 export type DoubleCardConfig = ScheduledTaskConfig & DoubleCardAllocationConfig & {
   giftScope: DoubleCardGiftScope
   participatingRoomIds: number[]
-  /** 按真实亲密度上限分配；关闭后走原有分配逻辑 */
-  capFilterEnabled: boolean
-  /** 仅排除 WS 上限探测房间，不影响送礼房间 */
-  wsProbeExcludeRoomIds: number[]
 }
 
 export type ExpiringGiftConfig = JobConfig & {

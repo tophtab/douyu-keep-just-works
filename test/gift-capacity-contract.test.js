@@ -66,6 +66,8 @@ test('weighted allocation skips full rooms and keeps the budget on the rest', ()
   })
 
   assert.deepEqual(counts(result), { 100: 0, 101: 10 })
+  assert.deepEqual(result.fullRoomIds, ['100'])
+  assert.deepEqual(result.clippedRoomIds, [])
 })
 
 test('fixed allocation clips to remaining capacity and drops the excess', () => {
@@ -87,6 +89,7 @@ test('fixed remainder room does not absorb the configured count of a full room',
 
   assert.deepEqual(counts(result), { 100: 0, 101: 8 })
   assert.equal(result.droppedCount, 2)
+  assert.deepEqual(result.fullRoomIds, ['100'])
 })
 
 test('fixed allocation retries without full rooms when their counts exceed the budget', () => {
@@ -109,6 +112,7 @@ test('reports allFull when every active room reached its cap', () => {
   assert.equal(result.allFull, true)
   assert.equal(result.droppedCount, 10)
   assert.deepEqual(counts(result), { 100: 0, 101: 0 })
+  assert.deepEqual(result.fullRoomIds, ['100', '101'])
 })
 
 test('unknown caps stay uncapped and prevent allFull', () => {
@@ -119,6 +123,8 @@ test('unknown caps stay uncapped and prevent allFull', () => {
 
   assert.equal(result.allFull, false)
   assert.deepEqual(counts(result), { 100: 5, 101: 5 })
+  assert.deepEqual(result.clippedRoomIds, [])
+  assert.deepEqual(result.fullRoomIds, [])
 })
 
 test('drops gifts when no eligible room has a positive weight', () => {
@@ -141,6 +147,7 @@ test('falls back to the legacy allocation when the gift has no base intimacy', (
   assert.equal(result.capacityAware, false)
   assert.deepEqual(counts(result), { 100: 2, 101: 3 })
   assert.equal(result.droppedCount, 0)
+  assert.deepEqual(result.fullRoomIds, [])
 })
 
 test('scales maxCount by the per-gift intimacy', () => {
@@ -153,4 +160,60 @@ test('scales maxCount by the per-gift intimacy', () => {
   })
   // 100: 每个实际 2×3=6，剩 10 → 最多 1 个；101 拿走其余 9 个
   assert.deepEqual(counts(JSON.parse(JSON.stringify(result))), { 100: 1, 101: 9 })
+})
+
+test('largest remainders allocate a 1:2 budget as 3:7', () => {
+  const result = allocate({
+    allocation: { allocationMode: 'weighted', roomAllocations: { 100: { weight: 1 }, 101: { weight: 2 } } },
+    capacities: { 100: capacity(1000, 0, 1), 101: capacity(1000, 0, 1) },
+  })
+
+  assert.deepEqual(counts(result), { 100: 3, 101: 7 })
+  assert.equal(result.droppedCount, 0)
+})
+
+test('equal remainders use ascending numeric room ids', () => {
+  const one = allocate({
+    giftCount: 1,
+    allocation: { allocationMode: 'weighted', roomAllocations: { 102: { weight: 1 }, 101: { weight: 1 } } },
+    doubleCardRooms: { 102: true, 101: true },
+    capacities: { 101: capacity(1000, 0, 1), 102: capacity(1000, 0, 1) },
+  })
+  assert.deepEqual(counts(one), { 101: 1, 102: 0 })
+
+  const two = allocate({
+    giftCount: 2,
+    allocation: { allocationMode: 'weighted', roomAllocations: { 103: { weight: 1 }, 101: { weight: 1 }, 102: { weight: 1 } } },
+    doubleCardRooms: { 103: true, 101: true, 102: true },
+    capacities: { 101: capacity(1000, 0, 1), 102: capacity(1000, 0, 1), 103: capacity(1000, 0, 1) },
+  })
+  assert.deepEqual(counts(two), { 101: 1, 102: 1, 103: 0 })
+})
+
+test('clipped budgets are repeatedly redistributed only to rooms with capacity', () => {
+  const result = allocate({
+    allocation: { allocationMode: 'weighted', roomAllocations: { 100: { weight: 1 }, 101: { weight: 1 }, 102: { weight: 1 } } },
+    doubleCardRooms: { 100: true, 101: true, 102: true },
+    capacities: { 100: capacity(1, 0, 1), 101: capacity(2, 0, 1), 102: capacity(0, 0, 1) },
+  })
+
+  assert.deepEqual(counts(result), { 100: 1, 101: 2, 102: 7 })
+  assert.deepEqual(result.clippedRoomIds, ['100', '101'])
+  assert.equal(result.droppedCount, 0)
+  assert.equal(Object.values(counts(result)).reduce((sum, count) => sum + count, 0) + result.droppedCount, 10)
+})
+
+test('large budgets conserve the total across multiple finite capacities', () => {
+  const result = allocate({
+    giftCount: 100000,
+    allocation: { allocationMode: 'weighted', roomAllocations: { 100: { weight: 1 }, 101: { weight: 2 }, 102: { weight: 3 } } },
+    doubleCardRooms: { 100: true, 101: true, 102: true },
+    capacities: { 100: capacity(10, 0, 1), 101: capacity(20, 0, 1), 102: capacity(0, 0, 1) },
+  })
+  const allocated = counts(result)
+
+  assert.equal(Object.values(allocated).reduce((sum, count) => sum + count, 0) + result.droppedCount, 100000)
+  assert.ok(allocated[100] <= 10)
+  assert.ok(allocated[101] <= 20)
+  assert.ok(allocated[102] >= 0)
 })

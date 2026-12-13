@@ -1,4 +1,4 @@
-import { computeGiftCountOfNumber, computeGiftCountOfProportion, computeGiftCountWithDoubleCard } from './gift'
+import { computeGiftCountOfNumber, computeGiftCountWithDoubleCard } from './gift'
 import { DEFAULT_GIFT_ID } from './task-defaults'
 import type { DoubleCardAllocationConfig, FixedAllocationConfig, GiftSendJobs } from './types'
 
@@ -35,6 +35,7 @@ export interface CapacityAllocationResult {
   /** false 表示无法精确裁剪，jobs 是旧分配或空 */
   capacityAware: boolean
   clippedRoomIds: string[]
+  fullRoomIds: string[]
   droppedCount: number
   allFull: boolean
 }
@@ -54,18 +55,44 @@ function perGiftActual(options: CapacityAllocationOptions, roomId: string): numb
   return options.giftIntimacy * multiplier
 }
 
+function apportionWeightedBudget(
+  budget: number,
+  eligibleRoomIds: string[],
+  weights: Record<string, number>,
+): Record<string, number> {
+  const totalWeight = eligibleRoomIds.reduce((sum, roomId) => sum + weights[roomId], 0)
+  const shares = eligibleRoomIds.map((roomId) => {
+    const exactShare = budget * weights[roomId] / totalWeight
+    const count = Math.floor(exactShare)
+    return { roomId, count, remainder: exactShare - count }
+  })
+  const counts = Object.fromEntries(shares.map(share => [share.roomId, share.count]))
+  let remaining = budget - shares.reduce((sum, share) => sum + share.count, 0)
+  shares.sort((a, b) => b.remainder - a.remainder || weights[b.roomId] - weights[a.roomId] || Number(a.roomId) - Number(b.roomId))
+  for (const share of shares) {
+    if (remaining === 0) {
+      break
+    }
+    counts[share.roomId] += 1
+    remaining -= 1
+  }
+  return counts
+}
+
 function createCountResult(params: {
   activeRoomIds: string[]
   counts: Record<string, number>
   clippedRoomIds: string[]
+  fullRoomIds: string[]
   droppedCount: number
   allFull?: boolean
 }): CapacityAllocationResult {
-  const { activeRoomIds, counts, clippedRoomIds, droppedCount, allFull = false } = params
+  const { activeRoomIds, counts, clippedRoomIds, fullRoomIds, droppedCount, allFull = false } = params
   return {
     jobs: Object.fromEntries(activeRoomIds.map(roomId => [roomId, { roomId: Number(roomId), giftId: DEFAULT_GIFT_ID, count: counts[roomId] || 0 }])),
     capacityAware: true,
     clippedRoomIds,
+    fullRoomIds,
     droppedCount,
     allFull,
   }
@@ -86,6 +113,7 @@ export function allocateGiftCountsByCapacity(options: CapacityAllocationOptions)
       jobs: legacy || {},
       capacityAware: false,
       clippedRoomIds: [],
+      fullRoomIds: [],
       droppedCount: 0,
       allFull: false,
     }
@@ -95,7 +123,7 @@ export function allocateGiftCountsByCapacity(options: CapacityAllocationOptions)
   const activeRoomIds = Object.keys(doubleCardRooms)
     .filter(roomId => doubleCardRooms[roomId] && allocationRooms.has(roomId))
   if (activeRoomIds.length === 0 || giftCount <= 0) {
-    return createCountResult({ activeRoomIds, counts: {}, clippedRoomIds: [], droppedCount: 0 })
+    return createCountResult({ activeRoomIds, counts: {}, clippedRoomIds: [], fullRoomIds: [], droppedCount: 0 })
   }
 
   const maxCounts: Record<string, number> = {}
@@ -114,9 +142,10 @@ export function allocateGiftCountsByCapacity(options: CapacityAllocationOptions)
     maxCounts[roomId] = perGift > 0 ? Math.floor(remaining / perGift) : Number.POSITIVE_INFINITY
   }
 
+  const capacityFullRoomIds = activeRoomIds.filter(roomId => maxCounts[roomId] === 0)
   const allFull = allRoomsKnown && activeRoomIds.every(roomId => maxCounts[roomId] === 0)
   if (allFull) {
-    return createCountResult({ activeRoomIds, counts: {}, clippedRoomIds: [], droppedCount: giftCount, allFull: true })
+    return createCountResult({ activeRoomIds, counts: {}, clippedRoomIds: [], fullRoomIds: capacityFullRoomIds, droppedCount: giftCount, allFull: true })
   }
 
   if (allocation.allocationMode === 'fixed') {
@@ -154,6 +183,7 @@ export function allocateGiftCountsByCapacity(options: CapacityAllocationOptions)
       activeRoomIds,
       counts,
       clippedRoomIds: activeRoomIds.filter(roomId => clipped.has(roomId)),
+      fullRoomIds: capacityFullRoomIds,
       droppedCount: dropped,
     })
   }
@@ -178,21 +208,7 @@ export function allocateGiftCountsByCapacity(options: CapacityAllocationOptions)
       break
     }
 
-    let requested: Record<string, number>
-    try {
-      const proportioned = computeGiftCountOfProportion(budget, Object.fromEntries(
-        eligible.map(roomId => [roomId, { weight: weights[roomId] }]),
-      ))
-      requested = Object.fromEntries(Object.entries(proportioned).map(([roomId, job]) => [roomId, job.count]))
-    } catch {
-      requested = {}
-    }
-    const hasPositiveRequest = Object.values(requested).some(count => count > 0)
-    if (!hasPositiveRequest) {
-      // 礼物数不足以给每个有效权重房间各 1 个：按有效权重降序、房间号升序给前 min(budget, eligibleCount) 个各 1 个。
-      const ranked = [...eligible].sort((a, b) => weights[b] - weights[a] || Number(a) - Number(b))
-      requested = Object.fromEntries(ranked.slice(0, Math.min(budget, ranked.length)).map(roomId => [roomId, 1]))
-    }
+    const requested = apportionWeightedBudget(budget, eligible, weights)
 
     let added = 0
     for (const [roomId, wanted] of Object.entries(requested)) {
@@ -213,6 +229,7 @@ export function allocateGiftCountsByCapacity(options: CapacityAllocationOptions)
     activeRoomIds,
     counts,
     clippedRoomIds: activeRoomIds.filter(roomId => clipped.has(roomId)),
+    fullRoomIds: capacityFullRoomIds,
     droppedCount: budget,
   })
 }

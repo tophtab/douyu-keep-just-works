@@ -27,14 +27,16 @@ async function discoverProbeRoom(options: {
 }): Promise<number | null> {
   const { cookie, log } = options
 
-  const followed = await getFollowedRooms(cookie).catch((error: unknown) => {
-    log(`获取关注列表失败: ${errorMessage(error)}`)
-    return []
-  })
-  const history = await getWatchHistory(cookie).catch((error: unknown) => {
-    log(`获取观看历史失败: ${errorMessage(error)}`)
-    return []
-  })
+  const [followed, history] = await Promise.all([
+    getFollowedRooms(cookie).catch((error: unknown) => {
+      log(`获取关注列表失败: ${errorMessage(error)}`)
+      return []
+    }),
+    getWatchHistory(cookie).catch((error: unknown) => {
+      log(`获取观看历史失败: ${errorMessage(error)}`)
+      return []
+    }),
+  ])
   log(`上限探测: 关注 ${followed.length}，直播中 ${followed.filter(room => room.showStatus === 1).length}，历史 ${history.length}`)
 
   const candidates = selectProbeCandidates({ followed, history })
@@ -65,11 +67,13 @@ async function discoverProbeRoom(options: {
 export async function scanFanCapSnapshot(options: {
   cookie: string
   log: Logger
+  requiredRoomIds: string[]
 }): Promise<FanCapSnapshot | null> {
-  const { cookie, log } = options
-  const fansToday = await loadFansToday(cookie, log)
-
-  const probeRoomId = await discoverProbeRoom({ cookie, log })
+  const { cookie, log, requiredRoomIds } = options
+  const [fansToday, probeRoomId] = await Promise.all([
+    loadFansToday(cookie, log),
+    discoverProbeRoom({ cookie, log }),
+  ])
   if (probeRoomId === null) {
     return null
   }
@@ -98,8 +102,27 @@ export async function scanFanCapSnapshot(options: {
     log('上限探测: 没有读到可用上限，本次按原有逻辑分配')
     return null
   }
+  if (!hasRequiredToday({ caps, today, requiredRoomIds, log })) {
+    return null
+  }
 
   return { caps, today }
+}
+
+function hasRequiredToday(options: {
+  caps: Record<string, number>
+  today: Record<string, number>
+  requiredRoomIds: string[]
+  log: Logger
+}): boolean {
+  const { caps, today, requiredRoomIds, log } = options
+  for (const roomId of requiredRoomIds) {
+    if (caps[roomId] > 0 && !Number.isFinite(today[roomId])) {
+      log(`房间${roomId}今日已获亲密度缺失，本次按原有逻辑分配`)
+      return false
+    }
+  }
+  return true
 }
 
 /**
@@ -111,11 +134,15 @@ export async function refreshFanCapToday(options: {
   cookie: string
   log: Logger
   snapshot: FanCapSnapshot
+  requiredRoomIds: string[]
 }): Promise<FanCapSnapshot | null> {
-  const { cookie, log, snapshot } = options
+  const { cookie, log, snapshot, requiredRoomIds } = options
   const today = await loadFansToday(cookie, log)
   if (Object.keys(today).length === 0) {
     log('刷新今日已获亲密度失败，本次按原有逻辑分配')
+    return null
+  }
+  if (!hasRequiredToday({ caps: snapshot.caps, today, requiredRoomIds, log })) {
     return null
   }
   return { caps: snapshot.caps, today }

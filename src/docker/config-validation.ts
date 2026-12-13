@@ -95,18 +95,6 @@ export function validateDoubleCardConfig(input: DoubleCardConfig | unknown): str
   if (config.giftScope !== undefined && config.giftScope !== 'glowStick' && config.giftScope !== 'limitedTime') {
     return 'doubleCard 礼物范围无效'
   }
-  if (config.capFilterEnabled !== undefined && typeof config.capFilterEnabled !== 'boolean') {
-    return 'doubleCard 亲密度上限分配开关无效'
-  }
-  if (config.wsProbeExcludeRoomIds !== undefined) {
-    if (!Array.isArray(config.wsProbeExcludeRoomIds)) {
-      return 'doubleCard WS 探测排除房间无效'
-    }
-    if (config.wsProbeExcludeRoomIds.some(roomId => !Number.isInteger(Number(roomId)) || Number(roomId) <= 0)) {
-      return 'doubleCard WS 探测排除房间无效'
-    }
-  }
-
   const allocationSource = asRecord(config.roomAllocations)!
   const participatingRoomIds = Array.isArray(config.participatingRoomIds)
     ? config.participatingRoomIds.map(String)

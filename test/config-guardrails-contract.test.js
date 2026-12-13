@@ -14,7 +14,6 @@ const {
 } = loadTypeScriptModule('src/core/config-normalization.ts')
 const {
   DEFAULT_DOUBLE_CARD_ALLOCATION_MODE,
-  DEFAULT_DOUBLE_CARD_CAP_FILTER_ENABLED,
   DEFAULT_DOUBLE_CARD_CRON,
   DEFAULT_DOUBLE_CARD_GIFT_SCOPE,
   DEFAULT_EXPIRING_GIFT_CRON,
@@ -60,14 +59,11 @@ test('Fan-backed task defaults separate allocation intent from runtime send jobs
   })
 
   assert.equal(DEFAULT_DOUBLE_CARD_ALLOCATION_MODE, 'weighted_multiplier')
-  assert.equal(DEFAULT_DOUBLE_CARD_CAP_FILTER_ENABLED, true)
   assert.deepEqual(JSON.parse(JSON.stringify(createDefaultDoubleCardConfig(fans))), {
     enabled: false,
     cron: DEFAULT_DOUBLE_CARD_CRON,
     giftScope: DEFAULT_DOUBLE_CARD_GIFT_SCOPE,
     participatingRoomIds: [],
-    capFilterEnabled: true,
-    wsProbeExcludeRoomIds: [],
     allocationMode: 'weighted_multiplier',
     roomAllocations: {
       100: { weight: 1 },
@@ -183,8 +179,6 @@ test('Docker config normalization keeps current fields and order while ignoring 
     cron: DEFAULT_DOUBLE_CARD_CRON,
     giftScope: DEFAULT_DOUBLE_CARD_GIFT_SCOPE,
     participatingRoomIds: [],
-    capFilterEnabled: true,
-    wsProbeExcludeRoomIds: [],
     allocationMode: 'weighted_multiplier',
     roomAllocations: {},
   })
@@ -479,8 +473,6 @@ test('Docker config reconciliation follows fans and preserves canonical settings
     cron: DEFAULT_DOUBLE_CARD_CRON,
     giftScope: 'limitedTime',
     participatingRoomIds: [100],
-    capFilterEnabled: true,
-    wsProbeExcludeRoomIds: [],
     allocationMode: 'weighted',
     roomAllocations: {
       100: { weight: 6 },
@@ -526,8 +518,6 @@ test('Double card accepts weighted_multiplier and keeps configured weights', () 
   const normalized = normalizeDockerConfig({
     doubleCard: {
       allocationMode: 'weighted_multiplier',
-      capFilterEnabled: false,
-      wsProbeExcludeRoomIds: [71415, 71415, '0', 3.5, '84452'],
       roomAllocations: { 100: { weight: 2 } },
     },
   }).doubleCard
@@ -536,8 +526,6 @@ test('Double card accepts weighted_multiplier and keeps configured weights', () 
     cron: DEFAULT_DOUBLE_CARD_CRON,
     giftScope: DEFAULT_DOUBLE_CARD_GIFT_SCOPE,
     participatingRoomIds: [],
-    capFilterEnabled: false,
-    wsProbeExcludeRoomIds: [71415, 84452],
     allocationMode: 'weighted_multiplier',
     roomAllocations: { 100: { weight: 2 } },
   })
@@ -551,25 +539,4 @@ test('Double card accepts weighted_multiplier and keeps configured weights', () 
   }), fans).doubleCard
   assert.equal(reconciled.allocationMode, 'weighted_multiplier')
   assert.deepEqual(reconciled.roomAllocations, { 100: { weight: 4 }, 200: { weight: 1 } })
-})
-
-test('Double card validates cap filter switch and WS probe exclude rooms', () => {
-  const weighted = {
-    enabled: true,
-    cron: DEFAULT_DOUBLE_CARD_CRON,
-    giftScope: 'glowStick',
-    participatingRoomIds: [100],
-    allocationMode: 'weighted',
-    roomAllocations: { 100: { weight: 1 } },
-  }
-  assert.match(validateDoubleCardConfig({ ...weighted, capFilterEnabled: 'yes' }), /亲密度上限分配开关无效/)
-  assert.match(validateDoubleCardConfig({ ...weighted, wsProbeExcludeRoomIds: '71415' }), /WS 探测排除房间无效/)
-  assert.match(validateDoubleCardConfig({ ...weighted, wsProbeExcludeRoomIds: [0] }), /WS 探测排除房间无效/)
-  assert.match(validateDoubleCardConfig({ ...weighted, wsProbeExcludeRoomIds: [-1] }), /WS 探测排除房间无效/)
-  assert.match(validateDoubleCardConfig({ ...weighted, wsProbeExcludeRoomIds: [1.5] }), /WS 探测排除房间无效/)
-  assert.equal(validateDoubleCardConfig({
-    ...weighted,
-    capFilterEnabled: false,
-    wsProbeExcludeRoomIds: [71415],
-  }), null)
 })

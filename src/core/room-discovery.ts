@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { DOUYU_USER_AGENT, makeHeaders } from './api'
+import { makeHeaders } from './api'
 
 export interface FollowedRoom {
   roomId: number
@@ -15,8 +15,8 @@ export interface WatchHistoryEntry {
 const FOLLOW_LIST_URL = 'https://www.douyu.com/wgapi/livenc/liveweb/follow/list'
 const WATCH_HISTORY_URL = 'https://www.douyu.com/japi/watchHistory/apinc/getHistoryList'
 const MAX_FOLLOW_PAGES = 20
-const RECENT_WATCH_SECONDS = 3 * 3600
-const SOFT_WATCH_SECONDS = 24 * 3600
+/** 超过这个时间未观看，才允许把观看历史里的房间作为上限探测候选。 */
+const PROBE_HISTORY_SECONDS = 12 * 3600
 const MAX_WATCH_AGE_SECONDS = 28 * 24 * 3600
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -127,31 +127,34 @@ export async function getWatchHistory(cookie: string): Promise<WatchHistoryEntry
   return entries
 }
 
-/** 公开接口确认房间正在直播（show_status === 1；2 是回放）。 */
-export async function isRoomLive(roomId: number): Promise<boolean> {
-  const { data } = await axios.get(`https://www.douyu.com/swf_api/h5room/${roomId}`, {
-    headers: {
-      'User-Agent': DOUYU_USER_AGENT,
-      'Referer': 'https://www.douyu.com/',
-    },
-  })
-  const payload = asRecord(asRecord(data)?.data)
-  if (!payload || payload.room_id === undefined || payload.room_id === null || payload.room_id === '') {
-    return false
+export interface ProbeCandidates {
+  /** 观看历史中最后观看超过 12 小时的直播间，随机顺序 */
+  history: number[]
+  /** 关注列表中 12 小时内未观看过且不在历史候选中的直播间，随机顺序 */
+  followed: number[]
+}
+
+function shuffle(roomIds: number[], rng: () => number): void {
+  for (let index = roomIds.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.min(index, Math.max(0, Math.floor(rng() * (index + 1))))
+    const current = roomIds[index]
+    roomIds[index] = roomIds[swapIndex]
+    roomIds[swapIndex] = current
   }
-  return toNumber(payload.show_status) === 1
 }
 
 /**
- * 选出可用来做 WS 上限探测的房间。
- * 硬排除：最近一次观看、3 小时内有观看；软排除：3–24 小时内有观看。
- * 候选只取关注列表中正在直播的房间，返回 Fisher-Yates 洗牌后的顺序。
+ * 选出可用来做 WS 上限探测的房间：
+ * 1. 观看历史中超过 12 小时未观看的直播间，不要求已关注；
+ * 2. 关注列表中 12 小时内未观看过的直播间，不回退重复第一组。
+ * 两组各自 Fisher-Yates 洗牌；第一组为空时再试第二组。
+ * 房间不在直播也能读到 `blst` / `fab`，所以这里不按直播状态过滤。
  */
 export function selectProbeCandidates(options: {
   followed: FollowedRoom[]
   history: WatchHistoryEntry[]
   rng?: () => number
-}): number[] {
+}): ProbeCandidates {
   const { followed, history, rng = Math.random } = options
 
   const latestByRoom = new Map<number, number>()
@@ -165,36 +168,21 @@ export function selectProbeCandidates(options: {
     }
   }
 
-  const excluded = new Set<number>()
-  const softExcluded = new Set<number>()
-  let latestRoomId: number | undefined
-  let latestElapsed = Number.POSITIVE_INFINITY
+  const historyCandidates: number[] = []
+  const recentlyWatched = new Set<number>()
   for (const [roomId, elapsedSeconds] of latestByRoom) {
-    if (elapsedSeconds < latestElapsed) {
-      latestElapsed = elapsedSeconds
-      latestRoomId = roomId
-    }
-    if (elapsedSeconds < RECENT_WATCH_SECONDS) {
-      excluded.add(roomId)
-    } else if (elapsedSeconds < SOFT_WATCH_SECONDS) {
-      softExcluded.add(roomId)
+    if (elapsedSeconds > PROBE_HISTORY_SECONDS) {
+      historyCandidates.push(roomId)
+    } else if (elapsedSeconds < PROBE_HISTORY_SECONDS) {
+      recentlyWatched.add(roomId)
     }
   }
-  if (latestRoomId !== undefined) {
-    excluded.add(latestRoomId)
-  }
+  const historyCandidateIds = new Set(historyCandidates)
 
-  const candidates = Array.from(new Set(followed
-    .filter(room => room.showStatus === 1)
-    .map(room => room.roomId)))
-    .filter(roomId => !excluded.has(roomId) && !softExcluded.has(roomId))
+  const followedCandidates = Array.from(new Set(followed.map(room => room.roomId)))
+    .filter(roomId => !recentlyWatched.has(roomId) && !historyCandidateIds.has(roomId))
 
-  for (let index = candidates.length - 1; index > 0; index -= 1) {
-    const swapIndex = Math.min(index, Math.max(0, Math.floor(rng() * (index + 1))))
-    const current = candidates[index]
-    candidates[index] = candidates[swapIndex]
-    candidates[swapIndex] = current
-  }
-
-  return candidates
+  shuffle(historyCandidates, rng)
+  shuffle(followedCandidates, rng)
+  return { history: historyCandidates, followed: followedCandidates }
 }

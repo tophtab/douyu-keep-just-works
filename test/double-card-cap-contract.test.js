@@ -13,6 +13,8 @@ let fansGate = null
 let followedGate = null
 let historyGate = null
 let onRequestStart = null
+let candidateGroups = { history: [], followed: [71415] }
+let probedRoomId = null
 
 const CAP = loadTypeScriptModule('src/core/double-card-cap.ts', {
   './api': {
@@ -45,11 +47,11 @@ const CAP = loadTypeScriptModule('src/core/double-card-cap.ts', {
       }
       return []
     },
-    isRoomLive: async () => true,
-    selectProbeCandidates: () => [71415],
+    selectProbeCandidates: () => candidateGroups,
   },
   './fans-cap': {
-    fetchFanCapsViaWs: async () => {
+    fetchFanCapsViaWs: async (options) => {
+      probedRoomId = options.roomId
       probeCalls += 1
       return probeResult
     },
@@ -68,6 +70,8 @@ function reset(options) {
   followedGate = null
   historyGate = null
   onRequestStart = null
+  candidateGroups = { history: [], followed: [71415] }
+  probedRoomId = null
 }
 
 test('scanFanCapSnapshot probes again on every run instead of reusing the day cache', async () => {
@@ -87,6 +91,26 @@ test('scanFanCapSnapshot probes again on every run instead of reusing the day ca
   assert.deepEqual(second, { caps: { 71415: 15000 }, today: { 71415: 40 } })
   assert.equal(discoveryCalls, 2)
   assert.equal(probeCalls, 2)
+})
+
+test('scanFanCapSnapshot uses the first history candidate without checking live status', async () => {
+  reset({ fans: [], probes: [{ roomId: 700, cap: 12000, today: 25 }] })
+  candidateGroups = { history: [700], followed: [71415] }
+
+  const snapshot = await CAP.scanFanCapSnapshot({ cookie: 'a', log: () => {}, requiredRoomIds: ['71415'] })
+
+  assert.deepEqual(snapshot, { caps: { 700: 12000 }, today: { 700: 25 } })
+  assert.equal(probedRoomId, 700)
+})
+
+test('scanFanCapSnapshot falls back to followed rooms when there is no history candidate', async () => {
+  reset({ fans: [{ roomId: 71415, today: 30 }], probes: [{ roomId: 71415, cap: 12000, today: 25 }] })
+  candidateGroups = { history: [], followed: [71415] }
+
+  const snapshot = await CAP.scanFanCapSnapshot({ cookie: 'a', log: () => {}, requiredRoomIds: ['71415'] })
+
+  assert.deepEqual(snapshot, { caps: { 71415: 12000 }, today: { 71415: 30 } })
+  assert.equal(probedRoomId, 71415)
 })
 
 test('refreshFanCapToday refreshes today without probing the cap again', async () => {

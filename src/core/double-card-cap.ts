@@ -1,7 +1,7 @@
 import { getFansList } from './api'
 import { errorMessage } from './errors'
 import { fetchFanCapsViaWs } from './fans-cap'
-import { getFollowedRooms, getWatchHistory, isRoomLive, selectProbeCandidates } from './room-discovery'
+import { getFollowedRooms, getWatchHistory, selectProbeCandidates } from './room-discovery'
 import type { Logger } from './types'
 
 export interface FanCapSnapshot {
@@ -40,22 +40,13 @@ async function discoverProbeRoom(options: {
   log(`上限探测: 关注 ${followed.length}，直播中 ${followed.filter(room => room.showStatus === 1).length}，历史 ${history.length}`)
 
   const candidates = selectProbeCandidates({ followed, history })
-  if (candidates.length === 0) {
+  log(`上限探测: 历史候选 ${candidates.history.length}，关注候选 ${candidates.followed.length}`)
+  const probeRoomId = candidates.history[0] ?? candidates.followed[0]
+  if (probeRoomId === undefined) {
     log('上限探测: 没有符合条件的探测房间，本次按原有逻辑分配')
     return null
   }
-
-  for (const roomId of candidates.slice(0, 3)) {
-    try {
-      if (await isRoomLive(roomId)) {
-        return roomId
-      }
-    } catch (error) {
-      log(`探测房间${roomId}直播状态读取失败: ${errorMessage(error)}`)
-    }
-  }
-  log('上限探测: 候选房间均未在直播，本次按原有逻辑分配')
-  return null
+  return probeRoomId
 }
 
 /**

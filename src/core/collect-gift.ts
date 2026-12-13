@@ -1,55 +1,10 @@
 import type { Buffer } from 'node:buffer'
 import WebSocket from 'ws'
-import { DOUYU_USER_AGENT, getCookieValue } from './api'
-import { buildLoginVk, decodeDouyuMessages, encodeDouyuMessage, generateDouyuPacket, randomDeviceId } from './douyu-ws'
+import { DOUYU_USER_AGENT } from './api'
+import { buildDanmakuLoginPacket, decodeDouyuMessages, encodeDouyuMessage, generateDouyuPacket, getMissingDanmakuLoginCookieKeys } from './douyu-ws'
 
 const DOUYU_DANMU_WS_URL = 'wss://wsproxy.douyu.com:6672'
 const COLLECT_TIMEOUT_MS = 15000
-const LOGIN_COOKIE_KEYS = ['acf_username', 'acf_ltkid', 'acf_biz', 'acf_stk', 'acf_ct']
-
-function getMissingLoginCookieKeys(cookie: string): string[] {
-  return LOGIN_COOKIE_KEYS.filter(key => !getCookieValue(cookie, key))
-}
-
-function buildLoginPacket(roomId: string, cookie: string): Buffer {
-  const deviceId = randomDeviceId()
-  const timestamp = String(Math.floor(Date.now() / 1000))
-  const vk = buildLoginVk(timestamp, deviceId)
-
-  const params: Record<string, string> = {
-    type: 'loginreq',
-    password: '',
-    roomid: roomId,
-  }
-
-  const cookieMappings: Array<[string, string]> = [
-    ['acf_username', 'username'],
-    ['acf_ltkid', 'ltkid'],
-    ['acf_biz', 'biz'],
-    ['acf_stk', 'stk'],
-    ['acf_ct', 'ct'],
-  ]
-
-  for (const [cookieKey, paramKey] of cookieMappings) {
-    const value = getCookieValue(cookie, cookieKey)
-    if (value) {
-      params[paramKey] = value
-    }
-  }
-
-  Object.assign(params, {
-    devid: deviceId,
-    rt: timestamp,
-    pt: '2',
-    vk,
-    ver: '20180222',
-    aver: '219032101',
-    dmbt: 'mobile safari',
-    dmbv: '11',
-  })
-
-  return generateDouyuPacket(encodeDouyuMessage(params))
-}
 
 function buildEnterRoomPacket(roomId: string): Buffer {
   const date = new Date()
@@ -70,7 +25,7 @@ export async function collectGiftViaDanmu(cookie: string, roomId: number | strin
     throw new Error(`领取荧光棒失败: 无效的粉丝牌房间号 ${normalizedRoomId || '<empty>'}`)
   }
 
-  const missingCookieKeys = getMissingLoginCookieKeys(cookie)
+  const missingCookieKeys = getMissingDanmakuLoginCookieKeys(cookie)
 
   await new Promise<void>((resolve, reject) => {
     let settled = false
@@ -107,7 +62,7 @@ export async function collectGiftViaDanmu(cookie: string, roomId: number | strin
     }, COLLECT_TIMEOUT_MS)
 
     ws.on('open', () => {
-      ws.send(buildLoginPacket(normalizedRoomId, cookie))
+      ws.send(buildDanmakuLoginPacket(normalizedRoomId, cookie))
     })
 
     ws.on('message', (data) => {

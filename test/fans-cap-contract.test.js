@@ -111,3 +111,38 @@ test('fetchFanCapsViaWs stops switching ports when the login state is invalid', 
   )
   assert.equal(RejectingWebSocket.instances.length, 1)
 })
+
+test('fetchFanCapsViaWs treats a standalone error frame as a login failure without retrying ports', async () => {
+  class ErrorFrameWebSocket extends EventEmitter {
+    static instances = []
+    constructor(url, options) {
+      super()
+      this.url = url
+      this.options = options
+      this.closed = false
+      ErrorFrameWebSocket.instances.push(this)
+      setImmediate(() => this.emit('open'))
+    }
+
+    send() {
+      setImmediate(() => this.emit('message', Buffer.from('type@=error/code@=51/\0')))
+    }
+
+    close() {
+      if (!this.closed) {
+        this.closed = true
+        this.emit('close')
+      }
+    }
+  }
+
+  const { fetchFanCapsViaWs, FansCapAuthError } = loadTypeScriptModule('src/core/fans-cap.ts', {
+    'ws': { __esModule: true, default: ErrorFrameWebSocket },
+  })
+
+  await assert.rejects(
+    () => fetchFanCapsViaWs({ cookie: 'acf_username=u; acf_ltkid=1; acf_biz=1; acf_stk=s; acf_ct=0', roomId: 71415 }),
+    error => error instanceof Error && error instanceof FansCapAuthError && /error 51/.test(error.message),
+  )
+  assert.equal(ErrorFrameWebSocket.instances.length, 1)
+})

@@ -5,6 +5,13 @@ All notable changes to this project are documented here.
 This project follows a simple Keep a Changelog-style format and uses semantic
 version numbers. Docker release tags use the full version, such as `2.1.0`.
 
+## 3.13.3 - 2026-12-13
+
+### 变更
+
+- 双倍页移除「立即执行使用已保存配置并会真实赠送礼物」提示。
+- 固定数量模式说明精简为「按配置数量赠送；超出亲密度上限的部分不赠送」。
+
 ## 3.13.2 - 2026-12-13
 
 ### 修复

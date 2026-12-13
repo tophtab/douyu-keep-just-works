@@ -8,6 +8,23 @@ export interface GiftSendGroup {
   intimacy: number
 }
 
+export function countParticipatingDoubleCardRooms(config: {
+  participatingRoomIds?: Array<string | number>
+  roomAllocations?: Record<string, unknown>
+} | null | undefined): number {
+  if (!config) {
+    return 0
+  }
+  const participatingRoomIds = new Set((config.participatingRoomIds || []).map(String))
+  let count = 0
+  for (const roomId of participatingRoomIds) {
+    if (Object.prototype.hasOwnProperty.call(config.roomAllocations || {}, roomId)) {
+      count += 1
+    }
+  }
+  return count
+}
+
 export function buildParticipatingAllocation(config: DoubleCardConfig): DoubleCardAllocationConfig {
   const participatingRoomIds = new Set(config.participatingRoomIds.map(String))
   const roomAllocations = Object.fromEntries(Object.entries(config.roomAllocations).filter(([roomId]) => participatingRoomIds.has(roomId)))

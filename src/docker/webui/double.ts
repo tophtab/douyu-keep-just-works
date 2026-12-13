@@ -2,7 +2,7 @@ import type { DoubleCardConfig, DoubleCardGiftScope, Fans, FanStatus } from '../
 import { computed, ref } from 'vue'
 import { DEFAULT_DOUBLE_CARD_ALLOCATION_MODE, DEFAULT_DOUBLE_CARD_CRON, DEFAULT_DOUBLE_CARD_GIFT_SCOPE } from '../../core/task-defaults'
 import type { AllocationFanRow, DoubleCardAllocationTaskModel } from './allocation-task'
-import { buildAllocationFanRows, buildDoubleAllocationConfig, buildParticipatingRoomIds, doubleAllocationModeToModel, formatRatioPercent, getDoubleAllocationValueLabel } from './allocation-task'
+import { applyDoubleAllocationModelChange, buildAllocationFanRows, buildDoubleAllocationConfig, buildParticipatingRoomIds, doubleAllocationModeToModel, formatRatioPercent, getDoubleAllocationValueLabel } from './allocation-task'
 import { useCronPreview } from './composables/use-cron-preview'
 import { createFansBackedTaskPageState } from './fans-backed-task-page'
 import { createOverviewTaskCard, disableEnabledTask, refreshTaskSurface, saveEnabledTask, toggleEnabledTask, triggerFansBackedTask } from './task-page-actions'
@@ -34,12 +34,13 @@ const { fans, fansListError, fansListLoaded, managedConfig, managedLoading, over
 const doubleEnabled = ref(false)
 const doubleCron = ref(DEFAULT_DOUBLE_CARD_CRON)
 const doubleModel = ref<DoubleCardAllocationTaskModel>(doubleAllocationModeToModel(DEFAULT_DOUBLE_CARD_ALLOCATION_MODE, DEFAULT_DOUBLE_CARD_ALLOCATION_MODE))
+let previousDoubleModel = doubleModel.value
 const doubleGiftScope = ref<DoubleCardGiftScope>(DEFAULT_DOUBLE_CARD_GIFT_SCOPE)
 const fanRows = ref<DoubleFanRow[]>([])
 const { cronPreviewText: doubleCronPreviewText, ensureCronPreview, loadCronPreview: loadDoubleCronPreview } = useCronPreview(() => doubleCron.value)
 
 const DOUBLE_CONFIG_FALLBACK: DoubleCardConfig = {
-  enabled: true,
+  enabled: false,
   cron: DEFAULT_DOUBLE_CARD_CRON,
   giftScope: DEFAULT_DOUBLE_CARD_GIFT_SCOPE,
   participatingRoomIds: [],
@@ -81,6 +82,7 @@ function applyDoubleConfig(config: DoubleCardConfig): void {
   doubleEnabled.value = isTaskEnabled(config)
   doubleCron.value = config.cron || DEFAULT_DOUBLE_CARD_CRON
   doubleModel.value = normalizeModel(config.allocationMode)
+  previousDoubleModel = doubleModel.value
   doubleGiftScope.value = normalizeGiftScope(config.giftScope)
   fanRows.value = buildFanRows(fans.value, config)
   void ensureCronPreview()
@@ -234,6 +236,11 @@ export function useDoubleTaskPage() {
     toggleEnabledTask(doubleEnabled, saveDoubleConfig, disableDoubleConfig)
   }
 
+  function handleDoubleModelChange(): void {
+    applyDoubleAllocationModelChange(fanRows.value, previousDoubleModel, doubleModel.value)
+    previousDoubleModel = doubleModel.value
+  }
+
   function applyDoubleRatioPreset(preset: 'equal' | 'level'): void {
     if (doubleModel.value === 2) {
       showToast('当前不是按权重模式', false)
@@ -277,6 +284,7 @@ export function useDoubleTaskPage() {
     doubleRatioPreview,
     doubleTaskCard,
     doubleValueLabel,
+    handleDoubleModelChange,
     handleDoubleToggle,
     loadDoubleCronPreview,
     saveDoubleConfig,

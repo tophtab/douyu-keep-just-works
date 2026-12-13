@@ -1,4 +1,5 @@
-import { GLOW_STICK_GIFT_ID, sleep } from './api'
+import { GLOW_STICK_GIFT_ID } from './api'
+import { mapWithConcurrency } from './async'
 import { checkDoubleCard } from './double-card'
 import { refreshFanCapToday, scanFanCapSnapshot } from './double-card-cap'
 import { errorMessage } from './errors'
@@ -59,7 +60,7 @@ async function loadGiftGroups(options: {
   if (giftScope === 'limitedTime') {
     const status = await loadBackpackStatus({ cookie, log, prefix: '正在获取背包明细和过期时间...', candidateRoomIds: roomIds })
     if (!status) {
-      return null
+      throw new Error('双倍任务获取背包明细失败')
     }
     const selection = selectExpiringGiftCandidates(status, {
       thresholdHours: Number.POSITIVE_INFINITY,
@@ -75,7 +76,7 @@ async function loadGiftGroups(options: {
 
   const status = await loadBackpackStatus({ cookie, log, prefix: '正在获取当前荧光棒数量...', candidateRoomIds: roomIds })
   if (!status) {
-    throw new Error('双倍任务获取荧光棒数量失败')
+    throw new Error('双倍任务获取背包明细失败')
   }
   if (status.glowStickCount === 0) {
     log('荧光棒数量为0, 结束任务')
@@ -98,24 +99,27 @@ export async function executeDoubleCardJob(config: DoubleCardConfig, cookie: str
     return
   }
 
-  const roomIds = Object.keys(config.roomAllocations).map(Number)
-  const giftScope = config.giftScope === 'limitedTime' ? 'limitedTime' : 'glowStick'
-  const giftGroups = await loadGiftGroups({ giftScope, roomIds, cookie, log })
-  if (!giftGroups) {
-    return
+  const participatingRoomIds = Object.keys(participatingAllocation.roomAllocations)
+  log(`开始检测双倍状态，待检测房间数: ${participatingRoomIds.length}`)
+  const detectionResults = await mapWithConcurrency(participatingRoomIds, 4, async (roomId): Promise<{ roomId: string, active?: boolean, error?: string }> => {
+    try {
+      const doubleInfo = await checkDoubleCard(Number(roomId), cookie)
+      return { roomId, active: doubleInfo.active }
+    } catch (error: unknown) {
+      return { roomId, error: errorMessage(error) }
+    }
+  })
+  if (detectionResults.every(result => result.error !== undefined)) {
+    throw new Error('双倍状态检测失败：所有参与房间均未能完成检测')
   }
 
-  await sleep(2000)
-  log(`开始检测双倍状态，待检测房间数: ${Object.keys(participatingAllocation.roomAllocations).length}`)
   const doubleCardRooms: Record<string, boolean> = {}
-  for (const roomIdText of Object.keys(participatingAllocation.roomAllocations)) {
-    const roomId = Number(roomIdText)
-    try {
-      const doubleInfo = await checkDoubleCard(roomId, cookie)
-      doubleCardRooms[roomIdText] = doubleInfo.active
-      log(doubleInfo.active ? `房间${roomId}检测到双倍亲密度卡生效` : `房间${roomId}未检测到双倍亲密度卡`)
-    } catch (error: unknown) {
-      log(`房间${roomId}双倍状态检测失败，跳过该房间: ${errorMessage(error)}`)
+  for (const result of detectionResults) {
+    doubleCardRooms[result.roomId] = result.active === true
+    if (result.error !== undefined) {
+      log(`房间${result.roomId}双倍状态检测失败，跳过该房间: ${result.error}`)
+    } else {
+      log(result.active ? `房间${result.roomId}检测到双倍亲密度卡生效` : `房间${result.roomId}未检测到双倍亲密度卡`)
     }
   }
 
@@ -125,15 +129,31 @@ export async function executeDoubleCardJob(config: DoubleCardConfig, cookie: str
   }
 
   log('双倍状态检测完成，检测到可执行房间，开始执行双倍赠送')
-  const activeRoomIds = Object.keys(doubleCardRooms).filter(roomId => doubleCardRooms[roomId])
-  let capacityAware = true
-  let capSnapshot = await scanFanCapSnapshot({ cookie, log })
-  const gainMultipliers = capacityAware && capSnapshot
-    ? await fetchRoomGainMultipliers(cookie, activeRoomIds.map(Number), log)
-    : null
-  if (capacityAware && (!capSnapshot || !gainMultipliers)) {
+  let activeRoomIds = Object.keys(doubleCardRooms).filter(roomId => doubleCardRooms[roomId])
+  const giftScope = config.giftScope === 'limitedTime' ? 'limitedTime' : 'glowStick'
+  const giftGroups = await loadGiftGroups({ giftScope, roomIds: activeRoomIds.map(Number), cookie, log })
+  if (!giftGroups) {
+    return
+  }
+
+  const needsMultipliers = giftGroups.some(group => group.intimacy > 0)
+  let capSnapshot = await scanFanCapSnapshot({ cookie, log, requiredRoomIds: activeRoomIds })
+  let gainMultipliers: Record<string, number> = {}
+  if (capSnapshot && needsMultipliers) {
+    gainMultipliers = await fetchRoomGainMultipliers(cookie, activeRoomIds.map(Number), log)
+    for (const roomId of activeRoomIds) {
+      if (gainMultipliers[roomId] === undefined) {
+        doubleCardRooms[roomId] = false
+      }
+    }
+    activeRoomIds = activeRoomIds.filter(roomId => doubleCardRooms[roomId])
+    if (activeRoomIds.length === 0) {
+      throw new Error('双倍房间亲密度倍率获取失败：所有可执行房间均缺少倍率数据')
+    }
+  }
+  const capacityAware = capSnapshot !== null
+  if (!capacityAware) {
     log('亲密度上限或倍率数据不可用，本次按原有逻辑分配')
-    capacityAware = false
   }
 
   const resolveDid = createRoomDidResolver(cookie)
@@ -146,7 +166,7 @@ export async function executeDoubleCardJob(config: DoubleCardConfig, cookie: str
       log(`${giftLabel}缺少基础亲密度，该礼物按原有逻辑分配`)
     }
     if (groupCapacityAware && groupIndex > 0 && capSnapshot) {
-      const refreshed = await refreshFanCapToday({ cookie, log, snapshot: capSnapshot })
+      const refreshed = await refreshFanCapToday({ cookie, log, snapshot: capSnapshot, requiredRoomIds: activeRoomIds })
       if (refreshed) {
         capSnapshot = refreshed
       } else {
@@ -157,7 +177,7 @@ export async function executeDoubleCardJob(config: DoubleCardConfig, cookie: str
 
     let jobs: GiftSendJobs | null = null
     try {
-      if (groupCapacityAware && capSnapshot && gainMultipliers) {
+      if (groupCapacityAware && capSnapshot) {
         const result = allocateGiftCountsByCapacity({
           giftCount: group.giftCount,
           giftIntimacy: group.intimacy,
@@ -176,7 +196,7 @@ export async function executeDoubleCardJob(config: DoubleCardConfig, cookie: str
           continue
         }
         jobs = result.jobs
-        log(`亲密度上限分配: 送礼 ${sumGiftCounts(jobs)} 个，裁剪房间 ${result.clippedRoomIds.join(',') || '无'}，丢弃 ${result.droppedCount} 个`)
+        log(`亲密度上限分配: 送礼 ${sumGiftCounts(jobs)} 个，裁剪房间 ${result.clippedRoomIds.join(',') || '无'}，满上限房间 ${result.fullRoomIds.join(',') || '无'}，丢弃 ${result.droppedCount} 个`)
       } else {
         jobs = computeGiftCountWithDoubleCard(group.giftCount, participatingAllocation, doubleCardRooms)
       }
@@ -188,7 +208,12 @@ export async function executeDoubleCardJob(config: DoubleCardConfig, cookie: str
       continue
     }
     applyGiftIdToSendJobs(jobs, group.giftId)
-    log(`准备使用双倍卡向 ${countPositiveGiftTargets(jobs)} 个房间赠送 ${group.giftCount} 个${giftLabel}`)
+    const plannedGiftCount = sumGiftCounts(jobs)
+    if (plannedGiftCount === 0) {
+      log(`${giftLabel}本轮无可赠送数量，跳过赠送`)
+      continue
+    }
+    log(`准备使用双倍卡向 ${countPositiveGiftTargets(jobs)} 个房间赠送 ${plannedGiftCount} 个${giftLabel}`)
     await sendGifts({
       jobs,
       cookie,

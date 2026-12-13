@@ -1,4 +1,5 @@
 import type { DockerConfig, DoubleCardConfig, ExpiringGiftConfig, JobConfig, YubaCheckInConfig } from '../core/types'
+import { countParticipatingDoubleCardRooms } from '../core/gift-task'
 import { DEFAULT_EXPIRING_GIFT_THRESHOLD_HOURS, DEFAULT_YUBA_CHECK_IN_MODE } from '../core/task-defaults'
 import { validateCronConfig, validateDoubleCardConfig, validateExpiringGiftConfig, validateJobConfig, validateYubaCheckInConfig } from './config-validation'
 
@@ -64,8 +65,8 @@ export const TASK_DEFINITIONS: TaskDefinition[] = [
     requiresSendRooms: false,
     getConfig: config => config?.doubleCard,
     validate: config => validateDoubleCardConfig(config as DoubleCardConfig),
-    getRoomCount: config => countSendRooms(config as DoubleCardConfig),
-    getScheduleSummary: config => `房间数: ${countSendRooms(config as DoubleCardConfig)}`,
+    getRoomCount: config => countParticipatingDoubleCardRooms(config as DoubleCardConfig),
+    getScheduleSummary: config => `房间数: ${countParticipatingDoubleCardRooms(config as DoubleCardConfig)}`,
   },
   {
     type: 'expiringGift',

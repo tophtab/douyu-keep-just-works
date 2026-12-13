@@ -23,19 +23,18 @@ function toNumber(value: unknown): number | undefined {
 /**
  * 读取每个房间当前的亲密度获取倍率 `fab/100`（`fab<=0` 或缺失按 1 倍）。
  * `flb`（上限倍率）只记日志，不参与计算。
- * 任一房间读取失败返回 null，调用方回退原有分配。
+ * 单个房间读取失败只省略该房间，其余房间继续处理。
  */
 export async function fetchRoomGainMultipliers(
   cookie: string,
   roomIds: number[],
   log?: Logger,
-): Promise<Record<string, number> | null> {
+): Promise<Record<string, number>> {
   const queue = Array.from(new Set(roomIds.filter(roomId => Number.isInteger(roomId) && roomId > 0)))
   const multipliers: Record<string, number> = {}
-  let failed = false
 
   const worker = async () => {
-    while (queue.length > 0 && !failed) {
+    while (queue.length > 0) {
       const roomId = queue.shift()!
       try {
         const { data } = await axios.get(ROOM_BUFF_INFO_URL, {
@@ -55,13 +54,12 @@ export async function fetchRoomGainMultipliers(
         multipliers[String(roomId)] = multiplier
         log?.(`房间${roomId}亲密度倍率: fab=${fab ?? '-'}, flb=${toNumber(payload.flb) ?? '-'}`)
       } catch (error) {
-        failed = true
-        log?.(`读取房间${roomId}亲密度倍率失败，回退原有分配: ${errorMessage(error)}`)
+        log?.(`读取房间${roomId}亲密度倍率失败，本次跳过该房间: ${errorMessage(error)}`)
       }
     }
   }
 
   const workerCount = Math.min(DEFAULT_CONCURRENCY, queue.length)
   await Promise.all(Array.from({ length: workerCount }, worker))
-  return failed ? null : multipliers
+  return multipliers
 }

@@ -50,6 +50,19 @@ export function getDoubleAllocationValueLabel(model: DoubleCardAllocationTaskMod
   return model === 2 ? '数量' : '权重'
 }
 
+export function applyDoubleAllocationModelChange(
+  rows: AllocationFanRow[],
+  previousModel: DoubleCardAllocationTaskModel,
+  nextModel: DoubleCardAllocationTaskModel,
+): void {
+  if ((previousModel === 2) === (nextModel === 2)) {
+    return
+  }
+  for (const row of rows) {
+    row.value = 1
+  }
+}
+
 export function buildAllocationFanRows<TFan extends Fans, TExtra extends object = Record<string, never>>(
   fans: TFan[],
   options: BuildAllocationFanRowsOptions<TFan, TExtra>,

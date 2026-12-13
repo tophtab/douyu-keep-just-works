@@ -5,6 +5,13 @@ All notable changes to this project are documented here.
 This project follows a simple Keep a Changelog-style format and uses semantic
 version numbers. Docker release tags use the full version, such as `2.1.0`.
 
+## 3.13.2 - 2026-12-13
+
+### 修复
+
+- 双倍任务「按权重与倍率」改为倍率优先分档：先填满最高亲密度获取倍率房间的剩余容量，达到上限后才分配给下一档倍率，同一倍率内再按填写权重分配；不再把权重乘以倍率后一次性按比例分摊。
+- 双倍页的模式说明同步为上述倍率优先规则。
+
 ## 3.13.1 - 2026-12-13
 
 ### 变更

@@ -79,6 +79,64 @@ function apportionWeightedBudget(
   return counts
 }
 
+function allocationTiers(
+  roomIds: string[],
+  capacities: Record<string, RoomCapacity>,
+  mode: DoubleCardAllocationConfig['allocationMode'],
+): string[][] {
+  if (mode !== 'weighted_multiplier') {
+    return [roomIds]
+  }
+  const tiers = new Map<number, string[]>()
+  for (const roomId of roomIds) {
+    const gain = readGainMultiplier(capacities[roomId])
+    const tier = tiers.get(gain)
+    if (tier) {
+      tier.push(roomId)
+    } else {
+      tiers.set(gain, [roomId])
+    }
+  }
+  return [...tiers.entries()]
+    .sort((a, b) => b[0] - a[0])
+    .map(([, tierRoomIds]) => tierRoomIds)
+}
+
+function allocateBudgetWithinRooms(params: {
+  budget: number
+  roomIds: string[]
+  weights: Record<string, number>
+  maxCounts: Record<string, number>
+  counts: Record<string, number>
+  clipped: Set<string>
+}): number {
+  const { roomIds, weights, maxCounts, counts, clipped } = params
+  let budget = params.budget
+  while (budget > 0) {
+    const eligible = roomIds.filter(roomId => weights[roomId] > 0 && counts[roomId] < maxCounts[roomId])
+    if (eligible.length === 0) {
+      break
+    }
+
+    const requested = apportionWeightedBudget(budget, eligible, weights)
+
+    let added = 0
+    for (const [roomId, wanted] of Object.entries(requested)) {
+      const allowed = Math.max(0, Math.min(wanted, maxCounts[roomId] - counts[roomId]))
+      if (allowed < wanted) {
+        clipped.add(roomId)
+      }
+      counts[roomId] += allowed
+      added += allowed
+    }
+    if (added === 0) {
+      break
+    }
+    budget -= added
+  }
+  return budget
+}
+
 function createCountResult(params: {
   activeRoomIds: string[]
   counts: Record<string, number>
@@ -101,7 +159,9 @@ function createCountResult(params: {
 /**
  * 按每个房间的真实剩余容量分配礼物数量。
  * 达到上限（maxCount = 0）的房间本轮不送；超出部分按模式处理：
- * - weighted / weighted_multiplier：转给还有容量且有效权重 > 0 的房间
+ * - weighted：转给还有容量且有效权重 > 0 的房间
+ * - weighted_multiplier：先按亲密度获取倍率分档，全部给最高倍率档；
+ *   该档房间填满后才溢出到下一档，同一档内按权重分配
  * - fixed：直接丢弃，不转给其他房间
  */
 export function allocateGiftCountsByCapacity(options: CapacityAllocationOptions): CapacityAllocationResult {
@@ -191,38 +251,19 @@ export function allocateGiftCountsByCapacity(options: CapacityAllocationOptions)
   const weights: Record<string, number> = {}
   for (const roomId of activeRoomIds) {
     const configuredWeight = allocation.roomAllocations[roomId]?.weight
-    const baseWeight = typeof configuredWeight === 'number' && Number.isFinite(configuredWeight)
+    weights[roomId] = typeof configuredWeight === 'number' && Number.isFinite(configuredWeight)
       ? Math.max(0, configuredWeight)
       : 0
-    weights[roomId] = allocation.allocationMode === 'weighted_multiplier'
-      ? baseWeight * readGainMultiplier(capacities[roomId])
-      : baseWeight
   }
 
   const counts: Record<string, number> = Object.fromEntries(activeRoomIds.map(roomId => [roomId, 0]))
   const clipped = new Set<string>()
   let budget = giftCount
-  while (budget > 0) {
-    const eligible = activeRoomIds.filter(roomId => weights[roomId] > 0 && counts[roomId] < maxCounts[roomId])
-    if (eligible.length === 0) {
+  for (const tierRoomIds of allocationTiers(activeRoomIds, capacities, allocation.allocationMode)) {
+    if (budget === 0) {
       break
     }
-
-    const requested = apportionWeightedBudget(budget, eligible, weights)
-
-    let added = 0
-    for (const [roomId, wanted] of Object.entries(requested)) {
-      const allowed = Math.max(0, Math.min(wanted, maxCounts[roomId] - counts[roomId]))
-      if (allowed < wanted) {
-        clipped.add(roomId)
-      }
-      counts[roomId] += allowed
-      added += allowed
-    }
-    if (added === 0) {
-      break
-    }
-    budget -= added
+    budget = allocateBudgetWithinRooms({ budget, roomIds: tierRoomIds, weights, maxCounts, counts, clipped })
   }
 
   return createCountResult({

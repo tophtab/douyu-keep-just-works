@@ -38,14 +38,56 @@ test('weighted allocation ignores fab when caps allow everything', () => {
   assert.deepEqual(counts(result), { 100: 5, 101: 5 })
 })
 
-test('weighted_multiplier allocation weights by configured weight times fab', () => {
+test('weighted_multiplier sends everything to the highest multiplier tier first', () => {
   const result = allocate({
     allocation: { allocationMode: 'weighted_multiplier', roomAllocations: { 100: { weight: 1 }, 101: { weight: 1 } } },
     capacities: { 100: capacity(1000, 0, 3), 101: capacity(1000, 0, 1) },
   })
 
   assert.equal(result.capacityAware, true)
-  assert.deepEqual(counts(result), { 100: 8, 101: 2 })
+  assert.deepEqual(counts(result), { 100: 10, 101: 0 })
+})
+
+test('weighted_multiplier splits evenly within a tier when weights are equal', () => {
+  const result = allocate({
+    allocation: {
+      allocationMode: 'weighted_multiplier',
+      roomAllocations: { 100: { weight: 1 }, 101: { weight: 1 }, 102: { weight: 1 } },
+    },
+    doubleCardRooms: { 100: true, 101: true, 102: true },
+    capacities: { 100: capacity(1000, 0, 3), 101: capacity(1000, 0, 3), 102: capacity(1000, 0, 2) },
+  })
+
+  assert.deepEqual(counts(result), { 100: 5, 101: 5, 102: 0 })
+})
+
+test('weighted_multiplier uses weights inside a tier', () => {
+  const result = allocate({
+    giftCount: 9,
+    allocation: {
+      allocationMode: 'weighted_multiplier',
+      roomAllocations: { 100: { weight: 1 }, 101: { weight: 2 }, 102: { weight: 1 } },
+    },
+    doubleCardRooms: { 100: true, 101: true, 102: true },
+    capacities: { 100: capacity(1000, 0, 3), 101: capacity(1000, 0, 3), 102: capacity(1000, 0, 2) },
+  })
+
+  assert.deepEqual(counts(result), { 100: 3, 101: 6, 102: 0 })
+})
+
+test('weighted_multiplier overflows to the next tier only after the top tier is full', () => {
+  const result = allocate({
+    allocation: {
+      allocationMode: 'weighted_multiplier',
+      roomAllocations: { 100: { weight: 1 }, 101: { weight: 1 }, 102: { weight: 1 } },
+    },
+    doubleCardRooms: { 100: true, 101: true, 102: true },
+    capacities: { 100: capacity(9, 0, 3), 101: capacity(1000, 0, 2), 102: capacity(1000, 0, 2) },
+  })
+
+  assert.deepEqual(counts(result), { 100: 3, 101: 4, 102: 3 })
+  assert.deepEqual(result.clippedRoomIds, ['100'])
+  assert.equal(result.droppedCount, 0)
 })
 
 test('weighted_multiplier redistributes the clipped overflow to rooms with capacity', () => {

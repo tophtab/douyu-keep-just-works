@@ -90,6 +90,17 @@ test('gift task helpers separate participating allocation intent from runtime se
   assert.equal(hasActiveDoubleCardRoom({ 1001: false, 1002: false }), false)
 })
 
+test('participating room count deduplicates ids and intersects allocations', () => {
+  const { countParticipatingDoubleCardRooms } = loadGiftTaskModule()
+
+  assert.equal(countParticipatingDoubleCardRooms({
+    participatingRoomIds: [1001, '1001', '1002', 9999],
+    roomAllocations: { 1001: { weight: 1 }, 1002: { weight: 2 } },
+  }), 2)
+  assert.equal(countParticipatingDoubleCardRooms({ participatingRoomIds: [9999], roomAllocations: { 1001: {} } }), 0)
+  assert.equal(countParticipatingDoubleCardRooms(null), 0)
+})
+
 test('gift task helpers keep backpack intimacy per gift group', () => {
   const {
     buildGiftSendGroups,

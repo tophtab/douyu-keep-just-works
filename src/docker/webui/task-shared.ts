@@ -1,3 +1,4 @@
+import { countParticipatingDoubleCardRooms } from '../../core/gift-task'
 import { formatDate } from './datetime'
 import { hasCookieSourceConfigured, saveConfigPatch } from './resource-config'
 import type { ConfigMutationResult, CookieSourceConfig } from './resource-config'
@@ -77,7 +78,7 @@ export interface TaskReadinessConfig {
   loginCookies?: { main?: string, yuba?: string }
   collectGift?: { cron?: string }
   keepalive?: { cron?: string, roomAllocations?: Record<string, unknown> }
-  doubleCard?: { cron?: string, roomAllocations?: Record<string, unknown> }
+  doubleCard?: { cron?: string, participatingRoomIds?: Array<string | number>, roomAllocations?: Record<string, unknown> }
   expiringGift?: { cron?: string, roomAllocations?: Record<string, unknown> }
   yubaCheckIn?: { cron?: string }
 }
@@ -202,7 +203,7 @@ export function isScheduledTaskReady(
     return false
   }
   const rule = TASK_READINESS_RULES[type]
-  const taskConfig = config[type] as { cron?: string, roomAllocations?: Record<string, unknown> } | undefined
+  const taskConfig = config[type] as { cron?: string, participatingRoomIds?: Array<string | number>, roomAllocations?: Record<string, unknown> } | undefined
   if (!taskConfig || !String(taskConfig.cron || '').trim()) {
     return false
   }
@@ -211,7 +212,9 @@ export function isScheduledTaskReady(
     return false
   }
   if (rule.requiresRooms) {
-    const count = roomCount ?? Object.keys(taskConfig.roomAllocations || {}).length
+    const count = roomCount ?? (type === 'doubleCard'
+      ? countParticipatingDoubleCardRooms(taskConfig)
+      : Object.keys(taskConfig.roomAllocations || {}).length)
     if (count <= 0) {
       return false
     }

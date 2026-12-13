@@ -21,6 +21,7 @@ const {
   doubleRatioPreview,
   doubleTaskCard,
   doubleValueLabel,
+  handleDoubleModelChange,
   handleDoubleToggle,
   loadDoubleCronPreview,
   saveDoubleConfig,
@@ -70,7 +71,7 @@ const {
         </div>
         <div class="field-block">
           <label class="field-label" for="double-model">分配模式</label>
-          <select id="double-model" v-model.number="doubleModel" name="double-model">
+          <select id="double-model" v-model.number="doubleModel" name="double-model" @change="handleDoubleModelChange">
             <option value="1">
               按权重
             </option>
@@ -85,7 +86,7 @@ const {
       </template>
       <template #actions>
         <TaskActionBar
-          secondary-label="立即检测"
+          secondary-label="立即执行"
           @save="saveDoubleConfig"
           @trigger="triggerDoubleTask"
         />
@@ -98,6 +99,9 @@ const {
             </h3>
             <p v-if="doubleModeHelp" id="double-mode-help" class="subtle double-help">
               {{ doubleModeHelp }}
+            </p>
+            <p id="double-execution-help" class="subtle double-help">
+              立即执行使用已保存配置并会真实赠送礼物，未保存的修改不会生效。
             </p>
             <div id="double-ratio-preview" class="helper double-ratio-preview" role="status" aria-live="polite">
               {{ doubleRatioPreview }}

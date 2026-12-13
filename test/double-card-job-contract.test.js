@@ -344,7 +344,7 @@ test('capacity logs use the clipped plan count instead of backpack inventory', a
 
   await JOB.executeDoubleCardJob(createConfig([1001]), 'cookie', message => logs.push(message))
 
-  assert.ok(logs.includes('亲密度上限分配: 送礼 4 个，裁剪房间 1001，满上限房间 无，丢弃 6 个'))
+  assert.ok(logs.includes('亲密度上限分配: 送礼 4 个，裁剪房间 1001，满上限房间 无，保留 6 个'))
   assert.ok(logs.includes('准备使用双倍卡向 1 个房间赠送 4 个荧光棒'))
 })
 

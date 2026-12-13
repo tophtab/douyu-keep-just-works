@@ -162,7 +162,7 @@ function createCountResult(params: {
  * - weighted：转给还有容量且有效权重 > 0 的房间
  * - weighted_multiplier：先按亲密度获取倍率分档，全部给最高倍率档；
  *   该档房间填满后才溢出到下一档，同一档内按权重分配
- * - fixed：直接丢弃，不转给其他房间
+ * - fixed：先按配置数量赠送；超出容量的部分保留不赠送，不转给其他房间
  */
 export function allocateGiftCountsByCapacity(options: CapacityAllocationOptions): CapacityAllocationResult {
   const { giftCount, giftIntimacy, allocation, doubleCardRooms, capacities } = options

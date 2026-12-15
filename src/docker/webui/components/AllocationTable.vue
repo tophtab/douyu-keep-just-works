@@ -93,7 +93,12 @@ const emit = defineEmits<{
           {{ row.index }}
         </td>
         <td class="text-cell" data-label="主播名称" :title="row.name">
-          {{ row.name }}
+          <a
+            class="room-link"
+            :href="`https://www.douyu.com/${row.roomId}`"
+            target="_blank"
+            rel="noopener noreferrer"
+          >{{ row.name }}</a>
         </td>
         <td class="num-cell" data-label="房间号">
           {{ row.roomId }}

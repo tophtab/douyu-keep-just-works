@@ -5,6 +5,12 @@ All notable changes to this project are documented here.
 This project follows a simple Keep a Changelog-style format and uses semantic
 version numbers. Docker release tags use the full version, such as `2.1.0`.
 
+## 3.14.1 - 2026-12-15
+
+### 修复
+
+- 主播名称直播间链接保持原始文字颜色与样式，不再显示主题黄色或悬停下划线，仍保留点击跳转。
+
 ## 3.14.0 - 2026-12-15
 
 ### 新增

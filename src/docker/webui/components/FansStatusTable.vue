@@ -63,7 +63,12 @@ defineProps<{
           {{ row.index }}
         </td>
         <td data-label="主播名称" class="text-cell" :title="row.name">
-          {{ row.name }}
+          <a
+            class="room-link"
+            :href="`https://www.douyu.com/${row.roomId}`"
+            target="_blank"
+            rel="noopener noreferrer"
+          >{{ row.name }}</a>
         </td>
         <td data-label="房间号" class="num-cell">
           {{ row.roomId }}

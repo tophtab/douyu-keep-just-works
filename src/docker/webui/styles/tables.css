@@ -120,16 +120,8 @@
   line-height:1.55;
 }
 .table .room-link{
-  color:var(--accent);
+  color:inherit;
   text-decoration:none;
-}
-.table .room-link:hover{
-  text-decoration:underline;
-}
-.table .room-link:focus-visible{
-  outline:none;
-  border-radius:6px;
-  box-shadow:var(--focus-ring);
 }
 .table .control-cell{
   overflow:visible;

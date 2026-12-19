@@ -23,13 +23,12 @@ Run the main quality checks:
 ```bash
 npm run lint
 npm run type-check
-npm run build:docker
 npm test
 ```
 
-`npm test` currently runs the lightweight contract tests and then the Docker
-build, including the Vite-built Docker WebUI assets. There is no full automated
-runtime test suite yet.
+`npm test` runs the lightweight contract tests and then `npm run build:docker`,
+including the Vite-built Docker WebUI assets. There is no full automated runtime
+test suite yet.
 
 ## Docker-First Development
 
@@ -37,8 +36,7 @@ runtime test suite yet.
 - Docker WebUI, Express routes, scheduler wiring, config file IO, and logs
   belong in `src/docker/`.
 - Docker WebUI source lives in `src/docker/webui/` and is built by Vite
-  into `build/docker/docker/webui/`; the former legacy `app-*.js` source
-  modules must stay deleted.
+  into `build/docker/docker/webui/`.
 - The Docker image must continue to build with `npm run build:docker`.
 - Do not add Electron, Yarn desktop release, or renderer packaging work unless
   desktop support is explicitly restored.
@@ -48,7 +46,7 @@ runtime test suite yet.
 Before opening a pull request:
 
 - Keep the change focused and explain the user-visible impact.
-- Run lint, type-check, and build/test checks.
+- Run lint, type-check, and test checks (`npm test` covers `build:docker`).
 - Update README, CHANGELOG, or examples when behavior changes.
 - Call out any config shape or migration impact.
 - Include WebUI screenshots for visual changes.
@@ -58,7 +56,10 @@ images from a normal contribution branch.
 
 ## Release Process
 
-Write CHANGELOG entries and GitHub Release notes in Chinese.
+Write CHANGELOG entries in Chinese. When a release tag is pushed, the release
+workflow creates the GitHub Release with `--generate-notes` if it does not
+exist, using merged PR titles; edit the generated release notes afterward when
+a curated Chinese summary is needed.
 
 Maintainers should use the standard `npm version <version>` release flow so
 package metadata, lockfile metadata, the release commit, and the git tag stay in
@@ -81,7 +82,6 @@ or stash the pending changes first.
 git status --short
 npm run lint
 npm run type-check
-npm run build:docker
 npm test
 ```
 

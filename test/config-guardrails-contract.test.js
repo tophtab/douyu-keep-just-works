@@ -19,6 +19,7 @@ const {
   DEFAULT_EXPIRING_GIFT_CRON,
   DEFAULT_EXPIRING_GIFT_THRESHOLD_HOURS,
   DEFAULT_KEEPALIVE_CRON,
+  createDefaultRawDockerConfig,
 } = loadTypeScriptModule('src/core/task-defaults.ts')
 const {
   validateCronConfig,
@@ -81,6 +82,23 @@ test('Fan-backed task defaults separate allocation intent from runtime send jobs
       200: { weight: 0 },
     },
   })
+})
+
+test('Push channel and daily summary default to disabled while explicit opt-in is preserved', () => {
+  const defaults = createDefaultRawDockerConfig()
+  assert.equal(defaults.pushChannel.enabled, false)
+  assert.equal(defaults.pushReport.enabled, false)
+
+  const normalizedDefaults = normalizeDockerConfig({})
+  assert.equal(normalizedDefaults.pushChannel.enabled, false)
+  assert.equal(normalizedDefaults.pushReport.enabled, false)
+
+  const explicitlyEnabled = normalizeDockerConfig({
+    pushChannel: { enabled: true },
+    pushReport: { enabled: true },
+  })
+  assert.equal(explicitlyEnabled.pushChannel.enabled, true)
+  assert.equal(explicitlyEnabled.pushReport.enabled, true)
 })
 
 test('Example config is canonical and stable after normalization', () => {

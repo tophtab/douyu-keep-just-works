@@ -24,10 +24,12 @@ body:
       label: Area
       options:
         - Docker deployment
+        - fnOS package
         - WebUI
         - Cookie/login
         - Task scheduling
         - Douyu task behavior
+        - Push notifications (MagicPush)
         - Documentation
         - Other
     validations:

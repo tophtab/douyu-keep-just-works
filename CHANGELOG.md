@@ -5,6 +5,18 @@ All notable changes to this project are documented here.
 This project follows a simple Keep a Changelog-style format and uses semantic
 version numbers. Docker release tags use the full version, such as `2.1.0`.
 
+## Unreleased
+
+### 修复
+
+- 推送渠道与每日汇总默认改为关闭，避免未配置 MagicPush 时默认启用定时推送；已有配置中显式开启的状态保持不变。环境变量回退仍需先在「推送设置」启用推送渠道。
+
+### 文档
+
+- README 修正临期任务描述，并移除已过期的 v3.6.0 WebUI 海报。
+- Issue 模板移除不受支持的 `sha-*` 镜像 tag 示例，补充临期任务、推送设置、密码设置与 fnOS 安装包分类。
+- CONTRIBUTING 与 PR 模板同步实际发布流程与检查命令：GitHub Release notes 由发布 Workflow 自动生成，`npm test` 已包含 `build:docker`。
+
 ## 3.14.1 - 2026-12-15
 
 ### 修复

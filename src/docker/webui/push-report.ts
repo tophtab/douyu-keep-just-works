@@ -17,7 +17,7 @@ function isPushReportConfig(value: unknown): value is PushReportConfig {
 function currentConfig(): PushReportConfig {
   const fromRaw = isPushReportConfig(rawConfig.value?.pushReport) ? rawConfig.value.pushReport : undefined
   return {
-    enabled: fromRaw?.enabled ?? true,
+    enabled: fromRaw?.enabled ?? false,
     cron: fromRaw?.cron || DEFAULT_PUSH_REPORT_CRON,
   }
 }
@@ -42,7 +42,7 @@ export function formatRunTime(record?: TaskRunRecord): string {
 }
 
 export function usePushReportPage() {
-  const enabled = ref(true)
+  const enabled = ref(false)
   const cron = ref(DEFAULT_PUSH_REPORT_CRON)
 
   function syncFromConfig(): void {
@@ -129,7 +129,7 @@ export function usePushReportPage() {
   }
 
   // ---- 渠道配置表单（令牌只显示掩码，留空表示不修改）
-  const channelEnabled = ref(true)
+  const channelEnabled = ref(false)
   const channelBaseUrl = ref('')
   const channelToken = ref('')
   const channelMode = ref<'card' | 'text'>('card')
@@ -138,7 +138,7 @@ export function usePushReportPage() {
 
   function syncChannelForm(): void {
     const current = snapshot.value?.channel
-    channelEnabled.value = current?.enabled ?? true
+    channelEnabled.value = current?.enabled ?? false
     channelBaseUrl.value = current?.baseUrl || ''
     channelMode.value = current?.mode || 'card'
     channelToken.value = ''

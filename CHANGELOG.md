@@ -5,7 +5,7 @@ All notable changes to this project are documented here.
 This project follows a simple Keep a Changelog-style format and uses semantic
 version numbers. Docker release tags use the full version, such as `2.1.0`.
 
-## Unreleased
+## 3.14.2 - 2026-12-19
 
 ### 变更
 

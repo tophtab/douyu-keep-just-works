@@ -8,13 +8,13 @@
     "themeMode": "system"
   },
   "pushChannel": {
-    "enabled": true,
+    "enabled": false,
     "baseUrl": "http://your-magicpush.example.com:818",
     "token": "YOUR_MAGICPUSH_ENDPOINT_TOKEN",
     "mode": "card"
   },
   "pushReport": {
-    "enabled": true,
+    "enabled": false,
     "cron": "0 0 9 * * *"
   },
   "collectGift": {

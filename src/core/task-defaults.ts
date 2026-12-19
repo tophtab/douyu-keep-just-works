@@ -26,8 +26,8 @@ export function createDefaultRawDockerConfig(): DockerConfig {
       yuba: '',
     },
     ui: { themeMode: DEFAULT_THEME_MODE },
-    pushChannel: { enabled: true, baseUrl: '', token: '', mode: DEFAULT_PUSH_CHANNEL_MODE },
-    pushReport: { enabled: true, cron: DEFAULT_PUSH_REPORT_CRON },
+    pushChannel: { enabled: false, baseUrl: '', token: '', mode: DEFAULT_PUSH_CHANNEL_MODE },
+    pushReport: { enabled: false, cron: DEFAULT_PUSH_REPORT_CRON },
     collectGift: { enabled: true, cron: DEFAULT_COLLECT_GIFT_CRON },
     keepalive: {
       enabled: true,

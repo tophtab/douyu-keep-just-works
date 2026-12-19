@@ -229,7 +229,7 @@ function normalizePushChannelConfig(rawConfig: unknown): DockerConfig['pushChann
   const config = asRecord(rawConfig)
   const mode = config?.mode === 'text' ? 'text' : DEFAULT_PUSH_CHANNEL_MODE
   return {
-    enabled: normalizeEnabled(config, true),
+    enabled: normalizeEnabled(config, false),
     baseUrl: normalizeString(config?.baseUrl),
     token: normalizeString(config?.token),
     mode,
@@ -239,7 +239,7 @@ function normalizePushChannelConfig(rawConfig: unknown): DockerConfig['pushChann
 function normalizePushReportConfig(rawConfig: unknown): DockerConfig['pushReport'] {
   const config = asRecord(rawConfig)
   return {
-    enabled: normalizeEnabled(config, true),
+    enabled: normalizeEnabled(config, false),
     cron: normalizeString(config?.cron) || DEFAULT_PUSH_REPORT_CRON,
   }
 }

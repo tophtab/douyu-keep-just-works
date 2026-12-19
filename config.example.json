@@ -32,7 +32,7 @@
   },
   "doubleCard": {
     "enabled": false,
-    "cron": "0 20 17,20,22,23 * * *",
+    "cron": "0 20 22,23 * * *",
     "giftScope": "glowStick",
     "participatingRoomIds": [123456],
     "allocationMode": "weighted_multiplier",

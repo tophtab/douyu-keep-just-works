@@ -7,6 +7,10 @@ version numbers. Docker release tags use the full version, such as `2.1.0`.
 
 ## Unreleased
 
+### 变更
+
+- 双倍任务默认 cron 改为每天 22:20、23:20 执行（`0 20 22,23 * * *`）。
+
 ### 修复
 
 - 推送渠道与每日汇总默认改为关闭，避免未配置 MagicPush 时默认启用定时推送；已有配置中显式开启的状态保持不变。环境变量回退仍需先在「推送设置」启用推送渠道。

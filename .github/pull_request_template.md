@@ -6,8 +6,7 @@
 
 - [ ] `npm run lint`
 - [ ] `npm run type-check`
-- [ ] `npm run build:docker`
-- [ ] `npm test`
+- [ ] `npm test` (includes contract tests and `build:docker`)
 
 ## Review Notes
 

@@ -12,8 +12,8 @@ body:
     id: image-tag
     attributes:
       label: Docker image tag
-      description: "Example: latest, edge, sha-abcdef0, or 2.1.0."
-      placeholder: "2.1.0"
+      description: "Use the exact Docker image tag, such as latest, edge, or a release version like 3.14.1."
+      placeholder: "3.14.1"
     validations:
       required: true
   - type: dropdown
@@ -54,9 +54,13 @@ body:
         - Glow stick collection
         - Medal keepalive
         - Double task allocation
+        - Expiring gift task
         - Yuba check-in
+        - Push notifications (MagicPush)
+        - Password/WebUI
         - Logs/WebUI
         - Docker image/build
+        - fnOS package
         - Other
     validations:
       required: true

@@ -5,6 +5,12 @@ All notable changes to this project are documented here.
 This project follows a simple Keep a Changelog-style format and uses semantic
 version numbers. Docker release tags use the full version, such as `2.1.0`.
 
+## Unreleased
+
+### 修复
+
+- 背包列表剩余时间仅在 24 小时内显示小时数，超过 24 小时显示天数。
+
 ## 3.14.2 - 2026-12-19
 
 ### 变更

@@ -50,7 +50,7 @@ function formatRemainingTime(expireTime: number | undefined): string {
   }
   const remainingMs = expireTime - Date.now()
   const remainingHours = Math.max(0, remainingMs / (60 * 60 * 1000))
-  if (remainingHours >= 48) {
+  if (remainingHours >= 24) {
     return `${(remainingHours / 24).toFixed(1).replace(/\.0$/, '')} 天`
   }
   return `${remainingHours.toFixed(1).replace(/\.0$/, '')} 小时`

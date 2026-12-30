@@ -100,3 +100,104 @@ test('auth.json 优先于新启动时的任意 WEB_PASSWORD 值', () => {
     temp.cleanup()
   }
 })
+
+function assertFailClosed(store, candidatePasswords) {
+  for (const pwd of candidatePasswords) {
+    assert.equal(store.verify(pwd), false)
+  }
+  assert.equal(store.info().source, 'file')
+
+  const changeResult = store.change(candidatePasswords[0] || 'password', 'newsecret123')
+  assert.equal(changeResult.ok, false)
+  assert.match(changeResult.error || '', /auth\.json/)
+}
+
+test('auth.json 为损坏 JSON 时 fail-closed，拒绝默认密码与 WEB_PASSWORD', () => {
+  const temp = createTempAuthPath()
+  try {
+    fs.writeFileSync(temp.filePath, '{not-valid-json', 'utf-8')
+
+    const withDefault = new WebPasswordStore({ filePath: temp.filePath })
+    assertFailClosed(withDefault, ['password', ''])
+
+    const withEnv = new WebPasswordStore({
+      filePath: temp.filePath,
+      initialPassword: 'secret123',
+    })
+    assertFailClosed(withEnv, ['secret123', 'password'])
+  } finally {
+    temp.cleanup()
+  }
+})
+
+test('auth.json 字段缺失或 schema 无效时 fail-closed', () => {
+  const invalidPayloads = [
+    'null',
+    '[]',
+    JSON.stringify({}),
+    JSON.stringify({ algo: 'sha256', salt: 'abc', hash: 'def' }),
+    JSON.stringify({ algo: 'scrypt', salt: '', hash: 'def' }),
+    JSON.stringify({ algo: 'scrypt', salt: 'abc', hash: '' }),
+  ]
+
+  for (const payload of invalidPayloads) {
+    const temp = createTempAuthPath()
+    try {
+      fs.writeFileSync(temp.filePath, payload, 'utf-8')
+
+      const withDefault = new WebPasswordStore({ filePath: temp.filePath })
+      assertFailClosed(withDefault, ['password'])
+
+      const withEnv = new WebPasswordStore({
+        filePath: temp.filePath,
+        initialPassword: 'secret123',
+      })
+      assertFailClosed(withEnv, ['secret123', 'password'])
+    } finally {
+      temp.cleanup()
+    }
+  }
+})
+
+test('auth.json 不可读（权限不足或路径为目录）时 fail-closed', () => {
+  // 1) auth.json 路径为目录（EISDIR，跨平台/跨用户稳定触发）
+  const dirTemp = createTempAuthPath()
+  try {
+    fs.mkdirSync(dirTemp.filePath)
+    const store = new WebPasswordStore({
+      filePath: dirTemp.filePath,
+      initialPassword: 'secret123',
+    })
+    assertFailClosed(store, ['secret123', 'password'])
+  } finally {
+    dirTemp.cleanup()
+  }
+
+  // 2) auth.json 文件无读权限（非 root 用户触发 EACCES）
+  if (typeof process.getuid === 'function' && process.getuid() !== 0) {
+    const permTemp = createTempAuthPath()
+    try {
+      fs.writeFileSync(permTemp.filePath, JSON.stringify({
+        version: 1,
+        algo: 'scrypt',
+        salt: 'abc',
+        hash: 'def',
+        updatedAt: new Date().toISOString(),
+      }), 'utf-8')
+      fs.chmodSync(permTemp.filePath, 0o000)
+
+      const store = new WebPasswordStore({
+        filePath: permTemp.filePath,
+        initialPassword: 'secret123',
+      })
+      assertFailClosed(store, ['secret123', 'password'])
+    } finally {
+      try {
+        fs.chmodSync(permTemp.filePath, 0o600)
+      } catch {
+        // ignore
+      }
+      permTemp.cleanup()
+    }
+  }
+})

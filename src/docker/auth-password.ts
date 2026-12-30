@@ -51,6 +51,7 @@ function safeEqual(a: string, b: string): boolean {
 
 export class WebPasswordStore {
   private file: PasswordFile | null = null
+  private loadError: string | null = null
   // 提示单独存文件：与「是否改过密码」解耦，未改过密码时也能设置提示
   private hintValue = ''
   private hintPath = ''
@@ -95,37 +96,66 @@ export class WebPasswordStore {
     }
   }
 
+  private recordLoadFailure(reason: string): void {
+    this.file = null
+    this.loadError = reason
+    console.error(`[auth] 加载密码文件失败（${this.options.filePath}）：${reason}。已拒绝所有登录，请修复或删除损坏的 config/auth.json 后重启服务。`)
+  }
+
   private loadFromDisk(): void {
+    this.file = null
+    this.loadError = null
+    let raw: string
     try {
-      if (!fs.existsSync(this.options.filePath)) {
-        this.file = null
+      raw = fs.readFileSync(this.options.filePath, 'utf-8')
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
         return
       }
-      const raw = fs.readFileSync(this.options.filePath, 'utf-8')
-      const parsed = JSON.parse(raw) as Partial<PasswordFile>
-      if (parsed.algo !== 'scrypt' || typeof parsed.salt !== 'string' || typeof parsed.hash !== 'string') {
-        this.file = null
-        return
-      }
-      this.file = {
-        version: parsed.version ?? 1,
-        algo: 'scrypt',
-        salt: parsed.salt,
-        hash: parsed.hash,
-        updatedAt: parsed.updatedAt || '',
-        hint: typeof parsed.hint === 'string' ? parsed.hint.slice(0, MAX_HINT_LENGTH) : undefined,
-      }
-    } catch {
-      // 文件损坏时回退到内置默认密码，不让整个服务起不来
-      this.file = null
+      this.recordLoadFailure(error instanceof Error ? error.message : String(error))
+      return
+    }
+
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(raw)
+    } catch (error: unknown) {
+      this.recordLoadFailure(`JSON 解析失败：${error instanceof Error ? error.message : String(error)}`)
+      return
+    }
+
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      this.recordLoadFailure('密码文件格式无效（应为 JSON 对象）')
+      return
+    }
+
+    const record = parsed as Partial<PasswordFile>
+    if (
+      record.algo !== 'scrypt'
+      || typeof record.salt !== 'string'
+      || !record.salt
+      || typeof record.hash !== 'string'
+      || !record.hash
+    ) {
+      this.recordLoadFailure('密码文件字段缺失或校验失败')
+      return
+    }
+
+    this.file = {
+      version: typeof record.version === 'number' ? record.version : 1,
+      algo: 'scrypt',
+      salt: record.salt,
+      hash: record.hash,
+      updatedAt: typeof record.updatedAt === 'string' ? record.updatedAt : '',
+      hint: typeof record.hint === 'string' ? record.hint.slice(0, MAX_HINT_LENGTH) : undefined,
     }
   }
 
   info(): PasswordInfo {
-    if (this.file) {
+    if (this.file || this.loadError) {
       return {
         source: 'file',
-        updatedAt: this.file.updatedAt || undefined,
+        updatedAt: this.file?.updatedAt || undefined,
         hint: this.hintValue || undefined,
       }
     }
@@ -136,6 +166,9 @@ export class WebPasswordStore {
   }
 
   verify(password: string): boolean {
+    if (this.loadError) {
+      return false
+    }
     if (!password) {
       return false
     }
@@ -163,6 +196,12 @@ export class WebPasswordStore {
   }
 
   change(currentPassword: string, nextPassword: string): { ok: boolean, error?: string } {
+    if (this.loadError) {
+      return {
+        ok: false,
+        error: `密码文件（${this.options.filePath}）加载失败，已拒绝修改密码。请修复或删除损坏的 config/auth.json 后重启服务。`,
+      }
+    }
     if (!this.verify(currentPassword)) {
       return { ok: false, error: '当前密码不正确' }
     }

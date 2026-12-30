@@ -1,4 +1,5 @@
 import type express from 'express'
+import { validatePushChannelConfig, validatePushChannelUrl } from './config-validation'
 import type { AppContext } from './server-types'
 
 export function registerPushReportRoutes(app: express.Express, ctx: AppContext): void {
@@ -12,7 +13,27 @@ export function registerPushReportRoutes(app: express.Express, ctx: AppContext):
 
   app.post('/api/push-report/channel', async (req, res) => {
     try {
-      const body = (req.body || {}) as { enabled?: unknown, baseUrl?: unknown, token?: unknown, mode?: unknown }
+      const rawBody = req.body
+      if (rawBody !== undefined && (typeof rawBody !== 'object' || rawBody === null || Array.isArray(rawBody))) {
+        return res.status(400).json({ error: 'pushChannel 配置无效' })
+      }
+      const body = (rawBody || {}) as { enabled?: unknown, baseUrl?: unknown, token?: unknown, mode?: unknown }
+      const currentChannel = ctx.getConfig()?.pushChannel
+      const effectiveEnabled = typeof body.enabled === 'boolean'
+        ? body.enabled
+        : (currentChannel?.enabled ?? false)
+
+      const validationError = validatePushChannelConfig(body, { defaultEnabled: effectiveEnabled })
+      if (validationError) {
+        return res.status(400).json({ error: validationError })
+      }
+      if (body.baseUrl === undefined && effectiveEnabled && currentChannel?.baseUrl) {
+        const existingUrlError = validatePushChannelUrl(currentChannel.baseUrl, { allowEmpty: false })
+        if (existingUrlError) {
+          return res.status(400).json({ error: existingUrlError })
+        }
+      }
+
       const update: Record<string, unknown> = {}
 
       if (typeof body.enabled === 'boolean') {

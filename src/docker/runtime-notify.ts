@@ -1,9 +1,14 @@
 import type { CookieStatusSummary, DockerConfig, PushChannelConfig, TaskRunIntimacy, TaskRunRecord } from '../core/types'
+import type { LookupAddress } from 'node:dns'
+import * as dns from 'node:dns'
 import * as fs from 'node:fs'
+import { isIP } from 'node:net'
 import * as path from 'node:path'
 import process from 'node:process'
+import type { AxiosRequestConfig } from 'axios'
 import axios from 'axios'
 import { errorMessage } from '../core/errors'
+import { validatePushChannelUrl, validatePushTargetIp } from './config-validation'
 import { getNextCronRuns } from './cron'
 import { scrubSensitive } from './logger'
 import { getTaskConfig, getTaskLabel, isTaskEnabled, TASK_TYPES } from './task-metadata'
@@ -381,6 +386,138 @@ function buildCard(options: {
   }
 }
 
+interface PinnedLookupAddress {
+  address: string
+  family: 4 | 6
+}
+
+type ResolvedPushTargetResult
+  = | { ok: true, lookup: AxiosRequestConfig['lookup'] }
+    | { ok: false, error: string }
+
+function createPinnedLookup(resolved: PinnedLookupAddress[]): AxiosRequestConfig['lookup'] {
+  return (_hostname, options, callback) => {
+    const opts = options as { all?: boolean }
+    if (opts?.all) {
+      callback(null, resolved)
+      return
+    }
+    const first = resolved[0]
+    callback(null, first.address as never, first.family)
+  }
+}
+
+async function resolveValidatedPushTarget(rawUrl: string): Promise<ResolvedPushTargetResult> {
+  const urlError = validatePushChannelUrl(rawUrl, { allowEmpty: false })
+  if (urlError) {
+    return { ok: false, error: urlError }
+  }
+
+  const parsed = new URL(rawUrl)
+  const bareHost = parsed.hostname.toLowerCase().replace(/\.+$/, '')
+  const unbracketed = bareHost.startsWith('[') && bareHost.endsWith(']')
+    ? bareHost.slice(1, -1)
+    : bareHost
+
+  const ipFamily = isIP(unbracketed)
+  if (ipFamily === 4 || ipFamily === 6) {
+    const ipError = validatePushTargetIp(unbracketed)
+    if (ipError) {
+      return { ok: false, error: ipError }
+    }
+    return { ok: true, lookup: createPinnedLookup([{ address: unbracketed, family: ipFamily }]) }
+  }
+
+  let resolved: LookupAddress[]
+  try {
+    const entries = await dns.promises.lookup(unbracketed, { all: true, verbatim: true })
+    resolved = Array.isArray(entries) ? entries : [entries]
+  } catch {
+    return { ok: false, error: '推送目标地址解析失败' }
+  }
+
+  if (resolved.length === 0) {
+    return { ok: false, error: '推送目标地址解析失败' }
+  }
+
+  const pinned: PinnedLookupAddress[] = []
+  for (const entry of resolved) {
+    const ipError = validatePushTargetIp(entry.address)
+    if (ipError) {
+      return { ok: false, error: ipError }
+    }
+    pinned.push({
+      address: entry.address,
+      family: entry.family === 6 ? 6 : 4,
+    })
+  }
+
+  return { ok: true, lookup: createPinnedLookup(pinned) }
+}
+
+function redactPushToken(text: string, token?: string): string {
+  let sanitized = scrubSensitive(text)
+  if (token) {
+    sanitized = sanitized.split(token).join('***')
+    const encoded = encodeURIComponent(token)
+    if (encoded !== token) {
+      sanitized = sanitized.split(encoded).join('***')
+    }
+  }
+  return sanitized
+}
+
+function sanitizeUpstreamMessage(message: unknown, token?: string): string {
+  if (typeof message !== 'string') {
+    return '推送失败'
+  }
+  const cleaned = redactPushToken(message, token)
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+    .slice(0, 120)
+  return cleaned || '推送失败'
+}
+
+function isRedirectError(error: unknown): boolean {
+  const errRecord = typeof error === 'object' && error !== null
+    ? error as { code?: unknown, response?: { status?: unknown } }
+    : undefined
+  const status = typeof errRecord?.response?.status === 'number'
+    ? errRecord.response.status
+    : undefined
+  return errRecord?.code === 'ERR_FR_TOO_MANY_REDIRECTS'
+    || (status !== undefined && status >= 300 && status < 400)
+}
+
+function sanitizePushError(error: unknown, token?: string): string {
+  if (isRedirectError(error)) {
+    return '推送目标发生重定向，已拒绝'
+  }
+  const errRecord = typeof error === 'object' && error !== null
+    ? error as { code?: unknown, response?: { status?: unknown } }
+    : undefined
+  const status = typeof errRecord?.response?.status === 'number'
+    ? errRecord.response.status
+    : undefined
+  const code = typeof errRecord?.code === 'string' ? errRecord.code : ''
+
+  if (code === 'ECONNABORTED' || code === 'ETIMEDOUT') {
+    return '推送请求超时'
+  }
+  if (status !== undefined) {
+    return `推送网关返回 HTTP ${status}`
+  }
+  if (code) {
+    return `推送请求失败（${code}）`
+  }
+  const fallback = redactPushToken(errorMessage(error), token)
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim()
+    .slice(0, 120)
+  return fallback || '推送请求失败'
+}
+
 /**
  * 推送一张飞书卡片。卡片被拒（400 / 业务失败）时自动降级成 markdown 文本，
  * 保证通知不丢。
@@ -399,11 +536,21 @@ export async function sendCard(args: {
     return { ok: false, error: '未配置 MAGICPUSH_URL / MAGICPUSH_TOKEN' }
   }
 
+  const target = await resolveValidatedPushTarget(settings.baseUrl)
+  if (!target.ok) {
+    return { ok: false, error: target.error }
+  }
+
   const url = `${settings.baseUrl}/api/push/${encodeURIComponent(settings.token)}`
   const card = buildCard(args)
+  const requestConfig: AxiosRequestConfig = {
+    timeout: NOTIFY_TIMEOUT_MS,
+    maxRedirects: 0,
+    lookup: target.lookup,
+  }
 
   if (settings.mode === 'text') {
-    return await sendText(url, args.title, args.fallbackText)
+    return await sendText(url, args.title, args.fallbackText, { lookup: target.lookup, token: settings.token })
   }
 
   const attempts: Array<{ elements: CardElement[], label: string }> = [
@@ -422,15 +569,19 @@ export async function sendCard(args: {
         content: args.fallbackText,
         type: 'text',
         extraData: { feishu: { channelType: 'interactive_card', card: payload } },
-      }, { timeout: NOTIFY_TIMEOUT_MS })
+      }, requestConfig)
 
       if (resp.data?.success !== false) {
         return { ok: true }
       }
-      const message = String(resp.data?.message || '卡片被拒收')
+      const message = sanitizeUpstreamMessage(resp.data?.message || '卡片被拒收', settings.token)
       console.error(`[通知] ${attempt.label}推送被拒: ${message}`)
     } catch (error: unknown) {
-      console.error(`[通知] ${attempt.label}推送异常: ${errorMessage(error)}`)
+      const safeError = sanitizePushError(error, settings.token)
+      console.error(`[通知] ${attempt.label}推送异常: ${safeError}`)
+      if (isRedirectError(error)) {
+        return { ok: false, error: safeError }
+      }
     }
   }
 
@@ -441,13 +592,13 @@ export async function sendCard(args: {
       title: args.title.slice(0, 200),
       content: args.fallbackText,
       type: 'markdown',
-    }, { timeout: NOTIFY_TIMEOUT_MS })
+    }, requestConfig)
     if (resp.data?.success === false) {
-      return { ok: false, error: String(resp.data?.message || '推送失败') }
+      return { ok: false, error: sanitizeUpstreamMessage(resp.data?.message, settings.token) }
     }
     return { ok: true }
   } catch (error: unknown) {
-    return { ok: false, error: errorMessage(error) }
+    return { ok: false, error: sanitizePushError(error, settings.token) }
   }
 }
 
@@ -530,19 +681,37 @@ export function buildCookieStatusElements(status: CookieStatusSummary | undefine
   return elements
 }
 
-async function sendText(url: string, title: string, content: string): Promise<{ ok: boolean, error?: string }> {
+async function sendText(
+  url: string,
+  title: string,
+  content: string,
+  options?: { lookup?: AxiosRequestConfig['lookup'], token?: string },
+): Promise<{ ok: boolean, error?: string }> {
+  let lookup = options?.lookup
+  if (!lookup) {
+    const target = await resolveValidatedPushTarget(url)
+    if (!target.ok) {
+      return { ok: false, error: target.error }
+    }
+    lookup = target.lookup
+  }
+
   try {
     const resp = await axios.post(url, {
       title: title.slice(0, 200),
       content,
       type: 'markdown',
-    }, { timeout: NOTIFY_TIMEOUT_MS })
+    }, {
+      timeout: NOTIFY_TIMEOUT_MS,
+      maxRedirects: 0,
+      lookup,
+    })
     if (resp.data?.success === false) {
-      return { ok: false, error: String(resp.data?.message || '推送失败') }
+      return { ok: false, error: sanitizeUpstreamMessage(resp.data?.message, options?.token) }
     }
     return { ok: true }
   } catch (error: unknown) {
-    return { ok: false, error: errorMessage(error) }
+    return { ok: false, error: sanitizePushError(error, options?.token) }
   }
 }
 

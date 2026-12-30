@@ -91,6 +91,11 @@ test('all seven timestamp modules preserve exact output formats and invalid-inpu
 
   const postedPayloads = []
   const runtimeNotify = loadTypeScriptModule('src/docker/runtime-notify.ts', {
+    'node:dns': {
+      promises: {
+        lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+      },
+    },
     axios: {
       post: async (_url, body) => {
         postedPayloads.push(body)
@@ -203,6 +208,11 @@ test('repeated formatting calls allocate zero new Intl.DateTimeFormat instances 
     const runtimeNotify = loadTypeScriptModule('src/docker/runtime-notify.ts', {
       './cron': { getNextCronRuns: () => [new Date(SAMPLE_MS)] },
       './logger': logger,
+      'node:dns': {
+        promises: {
+          lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+        },
+      },
       axios: { post: async () => ({ data: { success: true } }) },
     })
     const runtimeTime = loadTypeScriptModule('src/docker/runtime-time.ts', {}, moduleCache)

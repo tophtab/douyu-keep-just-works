@@ -206,7 +206,7 @@ test('Form controls expose switch roles, cron error associations, and FormField 
   }
 })
 
-test('Data tables expose scrollable region semantics, captions, rowheaders, explicit ARIA table roles, and underlined room links', () => {
+test('Data tables expose scrollable region semantics, captions, rowheaders, explicit ARIA table roles, and plain room links', () => {
   const tableSectionSource = readRepoFile('src/docker/webui/components/TableSection.vue')
   const tablesCss = readRepoFile('src/docker/webui/styles/tables.css')
   const responsiveCss = readRepoFile('src/docker/webui/styles/responsive.css')
@@ -228,7 +228,7 @@ test('Data tables expose scrollable region semantics, captions, rowheaders, expl
     assert.match(content, /<th[^>]*scope="row"[^>]*role="rowheader"/, `${tableFile} must include <th scope="row" role="rowheader">`)
   }
 
-  assert.match(tablesCss, /\.room-link\s*\{[\s\S]*?text-decoration:\s*underline/)
+  assert.match(tablesCss, /\.room-link\s*\{[\s\S]*?text-decoration:\s*none/)
   assert.match(tablesCss, /\.table-shell:focus-visible/)
   assert.match(responsiveCss, /thead\s*\{[\s\S]*?clip:\s*rect\(0,\s*0,\s*0,\s*0\)/)
   assert.match(responsiveCss, /content:\s*attr\(data-label\)\s*\/\s*""/)

@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
 import type { ThemeMode } from '../../../core/types'
+import { MOBILE_BREAKPOINT_QUERY, useModalFocusTrap } from '../composables/use-modal-focus-trap'
+import type { CloseFocusOptions } from '../composables/use-modal-focus-trap'
 import type { WebUiPageMeta, WebUiPageTab } from '../navigation'
 import type { useOverviewPage } from '../overview'
 import CollectPage from './CollectPage.vue'
@@ -39,32 +41,55 @@ const emit = defineEmits<{
 
 // 移动端抽屉导航：桌面端样式里 sidebar 常驻，drawerOpen 只影响窄屏
 const drawerOpen = ref(false)
+const mobileBarBtnRef = ref<HTMLButtonElement | null>(null)
 
-function closeDrawer(): void {
+const {
+  isMobileViewport,
+  isTrapActive: isDrawerModalActive,
+  prepareCloseFocus,
+} = useModalFocusTrap({
+  container: () => document.getElementById('app-sidebar'),
+  initialFocus: () => document.querySelector<HTMLElement>('#app-sidebar .tab-btn.active'),
+  isOpen: drawerOpen,
+  mediaQuery: MOBILE_BREAKPOINT_QUERY,
+  onBreakpointDeactivate: () => {
+    drawerOpen.value = false
+  },
+  onEscape: () => closeDrawer(),
+  returnFocusTo: () => mobileBarBtnRef.value,
+})
+
+function closeDrawer(closeOptions?: CloseFocusOptions): void {
+  if (!drawerOpen.value) {
+    return
+  }
+  prepareCloseFocus(closeOptions)
   drawerOpen.value = false
 }
 
-function toggleDrawer(): void {
-  drawerOpen.value = !drawerOpen.value
-}
-
-function handleKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && drawerOpen.value) {
-    closeDrawer()
+function handleSidebarSelect(tab: WebUiPageTab): void {
+  if (!isMobileViewport.value || !drawerOpen.value) {
+    return
   }
+  closeDrawer({
+    focusTarget: () => document.getElementById(`page-${tab}`),
+  })
 }
 
-// 抽屉打开时锁滚动，关闭时恢复
-watch(drawerOpen, (open) => {
+function toggleDrawer(): void {
+  if (drawerOpen.value) {
+    closeDrawer()
+    return
+  }
+  drawerOpen.value = true
+}
+
+// 抽屉打开时锁滚动，关闭或切回桌面端时恢复
+watch(isDrawerModalActive, (open) => {
   document.body.classList.toggle('drawer-locked', open)
 })
 
-onMounted(() => {
-  window.addEventListener('keydown', handleKeydown)
-})
-
 onBeforeUnmount(() => {
-  window.removeEventListener('keydown', handleKeydown)
   document.body.classList.remove('drawer-locked')
 })
 </script>
@@ -75,11 +100,12 @@ onBeforeUnmount(() => {
       class="drawer-backdrop"
       :class="{ 'drawer-backdrop-visible': drawerOpen }"
       aria-hidden="true"
-      @click="closeDrawer"
+      @click="closeDrawer()"
     />
 
     <SidebarNav
       :drawer-open="drawerOpen"
+      :is-mobile-viewport="isMobileViewport"
       :active-tab="activeTab"
       :app-name="appName"
       :handle-tab-keydown="handleTabKeydown"
@@ -90,17 +116,19 @@ onBeforeUnmount(() => {
       :theme-mode="themeMode"
       :theme-modes="themeModes"
       :version-label="versionLabel"
-      @close="closeDrawer"
+      @select="handleSidebarSelect"
+      @close="closeDrawer()"
     />
 
-    <main class="main">
+    <main class="main" :inert="isMobileViewport && drawerOpen">
       <div class="mobile-bar">
         <button
+          ref="mobileBarBtnRef"
           class="mobile-bar-btn"
           type="button"
           :aria-expanded="drawerOpen ? 'true' : 'false'"
           aria-controls="app-sidebar"
-          aria-label="打开导航菜单"
+          :aria-label="drawerOpen ? '关闭导航菜单' : '打开导航菜单'"
           @click="toggleDrawer"
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">

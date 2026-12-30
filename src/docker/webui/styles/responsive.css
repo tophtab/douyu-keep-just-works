@@ -120,6 +120,10 @@
   }
 }
 @media (max-width: 960px){
+  html{
+    --mobile-bar-offset:calc(68px + 12px + env(safe-area-inset-top));
+    scroll-padding-top:var(--mobile-bar-offset);
+  }
   .auth-shell{
     padding:18px;
   }
@@ -179,11 +183,12 @@
     box-shadow:0 24px 60px rgba(0,0,0,.35);
     transform:translateX(-100%);
     visibility:hidden;
-    transition:transform .24s ease, visibility .24s ease;
+    transition:transform .24s ease, visibility 0s linear .24s;
   }
   .sidebar-drawer-open{
     transform:translateX(0);
     visibility:visible;
+    transition:transform .24s ease, visibility 0s linear 0s;
   }
   .tab-list{
     gap:6px;
@@ -276,6 +281,10 @@
 
 /* ---------- 小屏手机（≤560px）：更紧凑的间距与全宽操作按钮 ---------- */
 @media (max-width: 560px){
+  html{
+    --mobile-bar-offset:calc(65px + 12px + env(safe-area-inset-top));
+    scroll-padding-top:var(--mobile-bar-offset);
+  }
   .main{
     padding:12px;
     padding-bottom:calc(12px + env(safe-area-inset-bottom));

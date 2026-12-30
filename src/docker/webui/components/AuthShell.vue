@@ -58,7 +58,7 @@ function updatePassword(event: Event): void {
           </h1>
         </div>
 
-        <form id="login-form" autocomplete="on" @submit.prevent="emit('submit')">
+        <form id="login-form" method="post" autocomplete="on" @submit.prevent="emit('submit')">
           <div class="field-block auth-field">
             <label class="field-label auth-field-label" for="web-password-input">WebUI 密码</label>
             <div class="auth-input-wrap">

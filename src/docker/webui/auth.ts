@@ -27,24 +27,18 @@ function dispatchAuthState(authenticated: boolean): void {
   }))
 }
 
-function consumeWebPasswordFromUrl(): { password: string, present: boolean } {
-  const result = { password: '', present: false }
-
+function stripWebPasswordFromUrl(): void {
   try {
     const currentUrl = new URL(window.location.href)
     if (!currentUrl.searchParams.has('web-password')) {
-      return result
+      return
     }
 
-    result.present = true
-    result.password = currentUrl.searchParams.get('web-password') || ''
     currentUrl.searchParams.delete('web-password')
     window.history.replaceState(null, '', currentUrl.pathname + currentUrl.search + currentUrl.hash)
   } catch {
-    return result
+    // 忽略非法 URL 或 history API 不可用的环境
   }
-
-  return result
 }
 
 function getRequestErrorMessage(error: unknown): string {
@@ -194,11 +188,7 @@ export function useAuthSession(options: AuthSessionOptions) {
   }
 
   function startAuthSession(): void {
-    const webPasswordLogin = consumeWebPasswordFromUrl()
-    if (webPasswordLogin.present) {
-      void loginWithPassword(webPasswordLogin.password, { clearPasswordInput: false })
-      return
-    }
+    stripWebPasswordFromUrl()
     void loadAuthStatus()
   }
 

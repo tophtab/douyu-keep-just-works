@@ -55,17 +55,19 @@ export function scrubSensitive(text: string): string {
   return next
 }
 
+const SHANGHAI_LOG_FORMATTER = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: LOG_TIMEZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+})
+
 function formatShanghai(date: Date): string {
-  return new Intl.DateTimeFormat('sv-SE', {
-    timeZone: LOG_TIMEZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  }).format(date).replace(' ', 'T')
+  return SHANGHAI_LOG_FORMATTER.format(date).replace(' ', 'T')
 }
 
 function createTimestamp(): string {

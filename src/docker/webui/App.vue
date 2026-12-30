@@ -78,7 +78,7 @@ watch([authenticated, activeTab], ([nextAuthenticated, nextTab]) => {
 
 <template>
   <AuthShell
-    v-show="!authenticated"
+    v-if="!authenticated"
     v-model:password="password"
     :app-name="bootstrap.appName"
     :login-error="loginError"

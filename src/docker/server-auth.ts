@@ -154,7 +154,7 @@ export function createAuthHandlers(ctx: AppContext): AuthHandlers {
       res.json({ authenticated: isAuthenticated(req) })
     })
 
-    app.post('/api/auth/login', (req, res) => {
+    app.post('/api/auth/login', async (req, res) => {
       const password = typeof req.body?.password === 'string' ? req.body.password : ''
       if (!password) {
         return res.status(400).json({ error: '请输入密码' })
@@ -165,7 +165,7 @@ export function createAuthHandlers(ctx: AppContext): AuthHandlers {
         return res.status(429).json({ error: throttled })
       }
 
-      if (!ctx.passwordStore.verify(password)) {
+      if (!(await ctx.passwordStore.verify(password))) {
         recordLoginFailure(req)
         return res.status(400).json({ error: '密码错误' })
       }
@@ -194,12 +194,12 @@ export function createAuthHandlers(ctx: AppContext): AuthHandlers {
     })
 
     // 设置密码提示（需登录）；空串表示清除
-    app.post('/api/auth/hint', (req, res) => {
+    app.post('/api/auth/hint', async (req, res) => {
       if (!isAuthenticated(req)) {
         return res.status(401).json({ error: '请先登录' })
       }
       const hint = typeof req.body?.hint === 'string' ? req.body.hint : ''
-      const result = ctx.passwordStore.setHint(hint)
+      const result = await ctx.passwordStore.setHint(hint)
       if (!result.ok) {
         return res.status(400).json({ error: result.error || '保存失败' })
       }
@@ -207,7 +207,7 @@ export function createAuthHandlers(ctx: AppContext): AuthHandlers {
     })
 
     // 修改密码：校验旧密码 → 写 scrypt 哈希 → 注销其他会话，当前会话换新
-    app.post('/api/auth/password', (req, res) => {
+    app.post('/api/auth/password', async (req, res) => {
       if (!isAuthenticated(req)) {
         return res.status(401).json({ error: '请先登录' })
       }
@@ -223,7 +223,7 @@ export function createAuthHandlers(ctx: AppContext): AuthHandlers {
         return res.status(429).json({ error: throttled })
       }
 
-      const result = ctx.passwordStore.change(currentPassword, newPassword)
+      const result = await ctx.passwordStore.change(currentPassword, newPassword)
       if (!result.ok) {
         recordLoginFailure(req)
         return res.status(400).json({ error: result.error || '修改失败' })

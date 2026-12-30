@@ -234,7 +234,11 @@
   border-color:var(--accent);
 }
 .schedule-trigger:focus-visible{
-  outline:none;
+  position:relative;
+  z-index:1;
+  border-color:var(--accent);
+  outline:2px solid var(--focus-outline);
+  outline-offset:var(--focus-outline-offset);
   box-shadow:var(--focus-ring);
 }
 .schedule-trigger svg{
@@ -302,12 +306,25 @@ input,textarea,select{
   background:var(--surface-strong);
   color:var(--text);
   font:inherit;
-  outline:none;
   transition:border-color .18s ease, box-shadow .18s ease, background .18s ease;
+}
+input::placeholder,
+textarea::placeholder{
+  color:var(--muted);
+  opacity:1;
 }
 input:focus,textarea:focus,select:focus{
   border-color:var(--accent);
+}
+input:focus-visible,textarea:focus-visible,select:focus-visible{
+  border-color:var(--accent);
+  outline:2px solid var(--focus-outline);
+  outline-offset:var(--focus-outline-offset);
   box-shadow:var(--focus-ring);
+}
+.field-with-prefix > input:focus-visible{
+  position:relative;
+  z-index:1;
 }
 textarea{
   min-height:150px;
@@ -347,8 +364,9 @@ textarea{
   color:var(--accent);
 }
 .auth-password-toggle:focus-visible{
-  outline:2px solid var(--accent);
+  outline:2px solid var(--focus-outline);
   outline-offset:1px;
+  box-shadow:var(--focus-ring);
 }
 .auth-password-toggle[aria-pressed="true"]{
   color:var(--accent);
@@ -376,6 +394,8 @@ textarea{
 }
 .cookie-input-frame:focus-within{
   border-color:var(--accent);
+  outline:2px solid var(--focus-outline);
+  outline-offset:var(--focus-outline-offset);
   box-shadow:var(--focus-ring);
 }
 .cookie-input{
@@ -388,7 +408,9 @@ textarea{
   border-radius:0;
   background:transparent;
 }
-.cookie-input:focus{
+.cookie-input:focus,
+.cookie-input:focus-visible{
+  outline:none;
   box-shadow:none;
 }
 .inline{
@@ -434,8 +456,8 @@ textarea{
   width:58px;
   height:34px;
   border-radius:999px;
-  background:rgba(121,138,160,.28);
-  border:1px solid var(--line-strong);
+  background:var(--switch-off-bg);
+  border:1px solid var(--switch-off-border);
   transition:background .18s ease, border-color .18s ease, box-shadow .18s ease;
 }
 .switch-slider::after{
@@ -446,20 +468,21 @@ textarea{
   width:26px;
   height:26px;
   border-radius:50%;
-  background:#fff;
+  background:var(--switch-thumb);
   box-shadow:0 6px 16px rgba(0,0,0,.18);
   transition:transform .18s ease;
 }
 .switch-input:checked + .switch-slider{
-  background:var(--accent-gradient);
-  border-color:transparent;
+  background:var(--switch-on-bg);
+  border-color:var(--switch-on-border);
   box-shadow:var(--btn-shadow);
 }
 .switch-input:checked + .switch-slider::after{
   transform:translateX(24px);
 }
 .switch-input:focus-visible + .switch-slider{
-  border-color:var(--accent);
+  outline:2px solid var(--focus-outline);
+  outline-offset:var(--focus-outline-offset);
   box-shadow:var(--focus-ring);
 }
 .helper{
@@ -500,7 +523,7 @@ textarea{
 .btn-primary,
 .btn-success{
   background:var(--accent-gradient);
-  color:#fff;
+  color:var(--on-accent);
   box-shadow:var(--btn-shadow);
 }
 .btn-secondary{
@@ -509,8 +532,8 @@ textarea{
   border-color:var(--line-strong);
 }
 .btn-danger{
-  background:linear-gradient(135deg,#cc4c45 0%, #ef6d63 100%);
-  color:#fff;
+  background:var(--danger-gradient);
+  color:var(--on-accent);
   box-shadow:0 14px 30px rgba(204,76,69,.24);
 }
 .actions{

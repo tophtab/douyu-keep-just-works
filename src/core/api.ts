@@ -5,6 +5,11 @@ export const DOUYU_USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)
 export const GLOW_STICK_GIFT_ID = 268
 const BACKPACK_REQUIRED_COOKIE_KEYS = ['acf_auth', 'acf_stk']
 export const DEFAULT_BACKPACK_ROOM_IDS = [217331, 557171]
+export const MAX_BACKPACK_FALLBACK_ROOMS = 5
+export const BACKPACK_REQUEST_TIMEOUT_MS = 10000
+
+/** 背包接口返回登录态无效：不要继续遍历兜底房间。 */
+export class BackpackAuthError extends Error {}
 
 export function makeHeaders(cookie: string, options: {
   referer?: string
@@ -92,11 +97,20 @@ function getMissingBackpackCookieKeys(cookie: string): string[] {
   return BACKPACK_REQUIRED_COOKIE_KEYS.filter(name => !getCookieValue(cookie, name))
 }
 
+function isHttpAuthError(error: unknown): boolean {
+  if (!isRecord(error)) {
+    return false
+  }
+  const status = readResponseNumber(error.status)
+    ?? (isRecord(error.response) ? readResponseNumber(error.response.status) : undefined)
+  return status === 401 || status === 403
+}
+
 export function buildBackpackEndpoints(candidateRoomIds: number[] = []): string[] {
   const roomIds = Array.from(new Set([
     ...DEFAULT_BACKPACK_ROOM_IDS,
     ...candidateRoomIds.filter(roomId => Number.isInteger(roomId) && roomId > 0),
-  ]))
+  ])).slice(0, MAX_BACKPACK_FALLBACK_ROOMS)
 
   return roomIds.flatMap(roomId => [
     `https://www.douyu.com/japi/prop/backpack/web/v5?rid=${roomId}`,
@@ -199,16 +213,22 @@ export async function getBackpackStatus(cookie: string, candidateRoomIds: number
     try {
       const { data } = await axios.get(endpoint, {
         headers: makeHeaders(cookie),
+        timeout: BACKPACK_REQUEST_TIMEOUT_MS,
       })
 
       const dataRecord = isRecord(data) ? data : null
       const errorCode = dataRecord ? readResponseNumber(dataRecord.error) : undefined
       if (errorCode !== undefined && errorCode !== 0) {
+        const message = getDouyuResponseMessage(dataRecord || {}, '无错误信息')
         const missingKeys = getMissingBackpackCookieKeys(cookie)
         if (errorCode === 9 && missingKeys.length > 0) {
-          throw new Error(`获取背包明细失败，主站 Cookie 缺少 ${missingKeys.join(', ')}，无法访问背包接口`)
+          throw new BackpackAuthError(`获取背包明细失败，主站 Cookie 缺少 ${missingKeys.join(', ')}，无法访问背包接口`)
         }
-        throw new Error(`获取背包明细失败，接口返回错误码 ${errorCode}: ${getDouyuResponseMessage(dataRecord || {}, '无错误信息')}`)
+        const errorText = `获取背包明细失败，接口返回错误码 ${errorCode}: ${message}`
+        if (errorCode === 9 || message.includes('未登录') || message.includes('登录态')) {
+          throw new BackpackAuthError(errorText)
+        }
+        throw new Error(errorText)
       }
 
       if (!data?.data || !Array.isArray(data.data.list)) {
@@ -228,6 +248,9 @@ export async function getBackpackStatus(cookie: string, candidateRoomIds: number
         ...summary,
       }
     } catch (error) {
+      if (error instanceof BackpackAuthError || isHttpAuthError(error)) {
+        throw error
+      }
       lastError = error instanceof Error ? error : new Error(String(error))
     }
   }

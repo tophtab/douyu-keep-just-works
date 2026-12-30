@@ -82,7 +82,7 @@ export function scrubSensitive(text: string): string {
   return next
 }
 
-const SHANGHAI_FORMATTER = new Intl.DateTimeFormat('sv-SE', {
+const SHANGHAI_LOG_FORMATTER = new Intl.DateTimeFormat('sv-SE', {
   timeZone: LOG_TIMEZONE,
   year: 'numeric',
   month: '2-digit',
@@ -94,7 +94,7 @@ const SHANGHAI_FORMATTER = new Intl.DateTimeFormat('sv-SE', {
 })
 
 function formatShanghai(date: Date): string {
-  return SHANGHAI_FORMATTER.format(date).replace(' ', 'T')
+  return SHANGHAI_LOG_FORMATTER.format(date).replace(' ', 'T')
 }
 
 function createTimestamp(): string {

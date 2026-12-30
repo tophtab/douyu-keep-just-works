@@ -13,6 +13,8 @@ import { DockerRuntimeConfigService } from './runtime-config-service'
 import type { DockerRuntimeConfigApplyReason } from './runtime-config-service'
 import { DockerRuntimeCookieRecoveryService } from './runtime-cookie-recovery'
 import { DockerCookieSourceManager } from './runtime-cookie-source'
+import { MAIN_DOUYU_URL, YUBA_DOUYU_URL } from './runtime-constants'
+import { getLocalCookieForUrl } from './runtime-effective-cookies'
 import { DockerRuntimeFansSyncService } from './runtime-fans-sync'
 import { DockerTaskScheduler } from './runtime-scheduler'
 import { createTaskRecord, getTaskConfig, hasEnabledTaskConfig, isTaskEnabled, TASK_LABELS, TASK_LOG_CATEGORIES, TASK_TYPES } from './task-metadata'
@@ -39,6 +41,10 @@ const cookieSource = new DockerCookieSourceManager({
 
 const cookieRecovery = new DockerRuntimeCookieRecoveryService({
   hasLocalPassportCookie: () => cookieSource.hasLocalPassportCookie(),
+  getCurrentCookies: () => ({
+    main: getLocalCookieForUrl(MAIN_DOUYU_URL, currentConfig),
+    yuba: getLocalCookieForUrl(YUBA_DOUYU_URL, currentConfig),
+  }),
   recoverCredentialSnapshot: async options => await cookieSource.recoverCredentialSnapshot(options),
   validateMainCookie: async (mainCookie) => {
     await runtimeCache.getFansList(mainCookie)
@@ -50,7 +56,7 @@ const scheduler = new DockerTaskScheduler({
   logSystem,
   taskLoggers,
   resolveCookieForUrl: targetUrl => cookieSource.resolveCookieForUrl(targetUrl),
-  refreshCookieSourceAfterFailure: async (error, context) => await cookieRecovery.refreshCookieSourceAfterFailure(error, context),
+  refreshCookieSourceAfterFailure: async (error, context, failedCookies) => await cookieRecovery.refreshCookieSourceAfterFailure(error, context, failedCookies),
   runAndInvalidateStatusCache: (scope, runTask) => runtimeCache.runAndInvalidateStatus(scope, runTask),
 })
 

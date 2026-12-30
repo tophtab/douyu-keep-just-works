@@ -183,17 +183,25 @@ export class DockerRuntimeCache {
 
   private async buildFansStatusSnapshot(cookie: string, fans: Fans[], logSystem: (message: string) => void): Promise<FansStatusResponse> {
     const fanRoomIds = fans.map(fan => fan.roomId)
-    const gift = await getGiftStatus(cookie, fanRoomIds).catch((error: unknown): GiftStatus => {
+    let credentialFailed = false
+    const giftPromise = getGiftStatus(cookie, fanRoomIds).catch((error: unknown): GiftStatus => {
       const message = errorMessage(error)
       logSystem(`加载粉丝牌状态时无法获取背包明细: ${message}`)
       if (isCookieCredentialMessage(message)) {
+        credentialFailed = true
         throw error
       }
       return {
         error: message,
       }
     })
-    const statuses = await mapWithConcurrency(fans, DOUBLE_CARD_STATUS_CONCURRENCY, async (fan): Promise<FanStatus> => {
+    const statusesPromise = mapWithConcurrency(fans, DOUBLE_CARD_STATUS_CONCURRENCY, async (fan): Promise<FanStatus> => {
+      if (credentialFailed) {
+        return {
+          ...fan,
+          doubleActive: false,
+        }
+      }
       try {
         const doubleInfo = await checkDoubleCard(fan.roomId, cookie)
         return {
@@ -202,13 +210,16 @@ export class DockerRuntimeCache {
           doubleExpireTime: doubleInfo.expireTime,
         }
       } catch (error: unknown) {
-        logSystem(`加载房间${fan.roomId}双倍状态失败: ${errorMessage(error)}`)
+        if (!credentialFailed) {
+          logSystem(`加载房间${fan.roomId}双倍状态失败: ${errorMessage(error)}`)
+        }
         return {
           ...fan,
           doubleActive: false,
         }
       }
     })
+    const [gift, statuses] = await Promise.all([giftPromise, statusesPromise])
     return {
       fans: statuses,
       gift,

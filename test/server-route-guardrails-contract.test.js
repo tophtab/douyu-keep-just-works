@@ -30,12 +30,16 @@ function createInitialConfig() {
 
 function createPasswordStore(password = 'secret') {
   let current = password
+  let currentHint = ''
   return {
-    verify: candidate => candidate === current,
-    hint: () => '',
+    verify: async candidate => candidate === current,
+    hint: () => currentHint,
     info: () => ({ source: 'file' }),
-    setHint: () => ({ ok: true, hint: '' }),
-    change: (currentPassword, nextPassword) => {
+    setHint: async (nextHint) => {
+      currentHint = nextHint
+      return { ok: true, hint: currentHint }
+    },
+    change: async (currentPassword, nextPassword) => {
       if (currentPassword !== current) {
         return { ok: false, error: '当前密码不正确' }
       }
@@ -462,5 +466,62 @@ test('createServer keeps local cookie diagnostics and removes cloud-only routes'
       headers: { Cookie: sessionCookie },
     })
     assert.equal(effective.status, 404)
+  })
+})
+
+test('createServer handles async auth hint and password updates while rotating sessions', async () => {
+  const { context } = createRouteTestContext()
+
+  await withServer(createServer(context), async (baseUrl) => {
+    const firstSession = await loginAndGetSessionCookie(baseUrl)
+    const secondSession = await loginAndGetSessionCookie(baseUrl)
+
+    const setHint = await requestJson(`${baseUrl}/api/auth/hint`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: firstSession,
+      },
+      body: JSON.stringify({ hint: 'my-hint' }),
+    })
+    assert.equal(setHint.response.status, 200)
+    assert.deepEqual(setHint.body, { ok: true, hint: 'my-hint' })
+
+    const readHint = await requestJson(`${baseUrl}/api/auth/hint`)
+    assert.equal(readHint.response.status, 200)
+    assert.deepEqual(readHint.body, { hint: 'my-hint' })
+
+    const wrongPassword = await requestJson(`${baseUrl}/api/auth/password`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: firstSession,
+      },
+      body: JSON.stringify({ currentPassword: 'wrong', newPassword: 'newsecret' }),
+    })
+    assert.equal(wrongPassword.response.status, 400)
+    assert.deepEqual(wrongPassword.body, { error: '当前密码不正确' })
+
+    const changed = await requestJson(`${baseUrl}/api/auth/password`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: firstSession,
+      },
+      body: JSON.stringify({ currentPassword: 'secret', newPassword: 'newsecret' }),
+    })
+    assert.equal(changed.response.status, 200)
+    assert.equal(changed.body.ok, true)
+    const rotatedSession = getSessionCookie(changed.response)
+
+    const oldSessionStatus = await requestJson(`${baseUrl}/api/auth/status`, {
+      headers: { Cookie: secondSession },
+    })
+    assert.deepEqual(oldSessionStatus.body, { authenticated: false })
+
+    const rotatedSessionStatus = await requestJson(`${baseUrl}/api/auth/status`, {
+      headers: { Cookie: rotatedSession },
+    })
+    assert.deepEqual(rotatedSessionStatus.body, { authenticated: true })
   })
 })

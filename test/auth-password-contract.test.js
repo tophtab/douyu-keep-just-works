@@ -17,7 +17,7 @@ function createTempAuthPath() {
   }
 }
 
-test('WEB_PASSWORD 作为无 auth.json 时的兜底密码', () => {
+test('WEB_PASSWORD 作为无 auth.json 时的兜底密码', async () => {
   const temp = createTempAuthPath()
   try {
     const store = new WebPasswordStore({
@@ -25,8 +25,8 @@ test('WEB_PASSWORD 作为无 auth.json 时的兜底密码', () => {
       initialPassword: 'secret123',
     })
 
-    assert.equal(store.verify('secret123'), true)
-    assert.equal(store.verify('password'), false)
+    assert.equal(await store.verify('secret123'), true)
+    assert.equal(await store.verify('password'), false)
     assert.equal(store.info().source, 'env')
 
     // Guardrail: info() 只允许暴露来源/提示，绝不能带出明文密码
@@ -38,37 +38,37 @@ test('WEB_PASSWORD 作为无 auth.json 时的兜底密码', () => {
   }
 })
 
-test('未设置或为空的 WEB_PASSWORD 回落到内置默认密码', () => {
+test('未设置或为空的 WEB_PASSWORD 回落到内置默认密码', async () => {
   const temp = createTempAuthPath()
   try {
     const omitted = new WebPasswordStore({ filePath: temp.filePath })
-    assert.equal(omitted.verify('password'), true)
-    assert.equal(omitted.verify('secret123'), false)
+    assert.equal(await omitted.verify('password'), true)
+    assert.equal(await omitted.verify('secret123'), false)
     assert.equal(omitted.info().source, 'default')
 
     const empty = new WebPasswordStore({ filePath: temp.filePath, initialPassword: '' })
-    assert.equal(empty.verify('password'), true)
+    assert.equal(await empty.verify('password'), true)
     assert.equal(empty.info().source, 'default')
   } finally {
     temp.cleanup()
   }
 })
 
-test('界面改过密码后 auth.json 优先于 WEB_PASSWORD', () => {
+test('界面改过密码后 auth.json 优先于 WEB_PASSWORD', async () => {
   const temp = createTempAuthPath()
   try {
     const store = new WebPasswordStore({
       filePath: temp.filePath,
       initialPassword: 'secret123',
     })
-    assert.equal(store.change('secret123', 'newsecret').ok, true)
+    assert.equal((await store.change('secret123', 'newsecret')).ok, true)
 
     const reloaded = new WebPasswordStore({
       filePath: temp.filePath,
       initialPassword: 'secret123',
     })
-    assert.equal(reloaded.verify('newsecret'), true)
-    assert.equal(reloaded.verify('secret123'), false)
+    assert.equal(await reloaded.verify('newsecret'), true)
+    assert.equal(await reloaded.verify('secret123'), false)
     assert.equal(reloaded.info().source, 'file')
 
     // Guardrail: auth.json 分支只暴露来源/更新时间/hint，不含明文
@@ -80,22 +80,127 @@ test('界面改过密码后 auth.json 优先于 WEB_PASSWORD', () => {
   }
 })
 
-test('auth.json 优先于新启动时的任意 WEB_PASSWORD 值', () => {
+test('auth.json 优先于新启动时的任意 WEB_PASSWORD 值', async () => {
   const temp = createTempAuthPath()
   try {
     const store = new WebPasswordStore({
       filePath: temp.filePath,
       initialPassword: 'secret123',
     })
-    assert.equal(store.change('secret123', 'newsecret').ok, true)
+    assert.equal((await store.change('secret123', 'newsecret')).ok, true)
 
     const withEnvPassword = new WebPasswordStore({
       filePath: temp.filePath,
       initialPassword: 'envpass',
     })
-    assert.equal(withEnvPassword.verify('newsecret'), true)
-    assert.equal(withEnvPassword.verify('envpass'), false)
+    assert.equal(await withEnvPassword.verify('newsecret'), true)
+    assert.equal(await withEnvPassword.verify('envpass'), false)
     assert.equal(withEnvPassword.info().source, 'file')
+  } finally {
+    temp.cleanup()
+  }
+})
+
+test('setHint 异步落盘并保持 0600 权限与清空语义', async () => {
+  const temp = createTempAuthPath()
+  try {
+    const store = new WebPasswordStore({
+      filePath: temp.filePath,
+      initialPassword: 'secret123',
+    })
+
+    const saved = await store.setHint('  常用密码提示  ')
+    assert.deepEqual(saved, { ok: true, hint: '常用密码提示' })
+    assert.equal(store.hint(), '常用密码提示')
+    assert.equal(store.info().hint, '常用密码提示')
+
+    const hintFilePath = path.join(path.dirname(temp.filePath), 'auth-hint.json')
+    const stat = fs.statSync(hintFilePath)
+    assert.equal(stat.mode & 0o777, 0o600)
+
+    const reloaded = new WebPasswordStore({
+      filePath: temp.filePath,
+      initialPassword: 'secret123',
+    })
+    assert.equal(reloaded.hint(), '常用密码提示')
+
+    const cleared = await store.setHint('   ')
+    assert.deepEqual(cleared, { ok: true, hint: '' })
+    assert.equal(store.hint(), '')
+    assert.equal(store.info().hint, undefined)
+  } finally {
+    temp.cleanup()
+  }
+})
+
+test('并发 setHint 与 change 写入不会发生临时文件冲突且保持状态一致', async () => {
+  const temp = createTempAuthPath()
+  try {
+    const store = new WebPasswordStore({
+      filePath: temp.filePath,
+      initialPassword: 'secret123',
+    })
+
+    const hintResults = await Promise.all([
+      store.setHint('hint-1'),
+      store.setHint('hint-2'),
+      store.setHint('hint-3'),
+      store.setHint('hint-4'),
+    ])
+    assert.equal(hintResults.every(result => result.ok), true)
+
+    const changeResults = await Promise.all([
+      store.change('secret123', 'newsecret-1'),
+      store.change('secret123', 'newsecret-2'),
+    ])
+    assert.equal(changeResults.filter(result => result.ok).length, 1)
+    assert.equal(changeResults.filter(result => !result.ok).length, 1)
+
+    const dirEntries = fs.readdirSync(path.dirname(temp.filePath))
+    assert.equal(dirEntries.some(name => name.endsWith('.tmp')), false)
+
+    const authStat = fs.statSync(temp.filePath)
+    assert.equal(authStat.mode & 0o777, 0o600)
+
+    const reloaded = new WebPasswordStore({
+      filePath: temp.filePath,
+      initialPassword: 'secret123',
+    })
+    assert.equal(reloaded.hint(), store.hint())
+    assert.equal(await reloaded.verify('newsecret-1'), true)
+    assert.equal(await reloaded.verify('newsecret-2'), false)
+  } finally {
+    temp.cleanup()
+  }
+})
+
+test('store.verify 异步执行 scrypt 时不会阻塞事件循环定时器', async () => {
+  const temp = createTempAuthPath()
+  try {
+    const store = new WebPasswordStore({
+      filePath: temp.filePath,
+      initialPassword: 'secret123',
+    })
+    assert.equal((await store.change('secret123', 'newsecret')).ok, true)
+
+    let timerFiredBeforeVerifyResolved = false
+    let verifyResolved = false
+
+    const timerPromise = new Promise((resolve) => {
+      setTimeout(() => {
+        timerFiredBeforeVerifyResolved = !verifyResolved
+        resolve()
+      }, 1)
+    })
+
+    const verifyPromise = store.verify('newsecret').then((matched) => {
+      verifyResolved = true
+      return matched
+    })
+
+    const [matched] = await Promise.all([verifyPromise, timerPromise])
+    assert.equal(matched, true)
+    assert.equal(timerFiredBeforeVerifyResolved, true)
   } finally {
     temp.cleanup()
   }

@@ -129,19 +129,7 @@
 }
 .table .room-link{
   color:inherit;
-  text-decoration:underline;
-  text-underline-offset:3px;
-  text-decoration-thickness:1px;
-}
-.table .room-link:hover,
-.table .room-link:focus-visible{
-  color:var(--accent);
-}
-.table .room-link:focus-visible{
-  border-radius:4px;
-  outline:2px solid var(--focus-outline);
-  outline-offset:var(--focus-outline-offset);
-  box-shadow:var(--focus-ring);
+  text-decoration:none;
 }
 .table .control-cell{
   overflow:visible;

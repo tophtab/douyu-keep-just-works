@@ -14,6 +14,7 @@ const {
   showYubaTable,
   triggerYubaTask,
   yubaCron,
+  yubaCronPreview,
   yubaCronPreviewText,
   yubaEmptyText,
   yubaEnabled,
@@ -47,6 +48,7 @@ const {
           input-id="yuba-cron"
           name="yuba-cron"
           preview-id="yuba-cron-preview"
+          :invalid="Boolean(yubaCronPreview.error)"
           :preview-text="yubaCronPreviewText"
           @input="loadYubaCronPreview"
         />
@@ -68,10 +70,11 @@ const {
       </template>
       <TableSection
         id="yuba-table-wrap"
+        label="鱼吧签到状态列表"
         :show-table="showYubaTable"
         :empty-text="yubaEmptyText"
       >
-        <YubaStatusTable :rows="yubaTableRows" />
+        <YubaStatusTable caption="鱼吧签到状态列表" :rows="yubaTableRows" />
       </TableSection>
     </TaskSettingsSection>
   </div>

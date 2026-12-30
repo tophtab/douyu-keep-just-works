@@ -12,6 +12,7 @@ interface AllocationRow {
 }
 
 withDefaults(defineProps<{
+  caption: string
   enabledClass?: string
   enabledNamePrefix?: string
   inputClass: string
@@ -33,7 +34,10 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <table class="table table-fixed" :class="tableClass">
+  <table class="table table-fixed" :class="tableClass" role="table">
+    <caption class="sr-only">
+      {{ caption }}
+    </caption>
     <colgroup>
       <col v-if="showEnabled" style="width:50px">
       <col v-if="showIndex" style="width:50px">
@@ -45,40 +49,40 @@ const emit = defineEmits<{
       <col style="width:100px">
       <col style="width:100px">
     </colgroup>
-    <thead>
-      <tr>
-        <th v-if="showEnabled" class="control-head" scope="col">
+    <thead role="rowgroup">
+      <tr role="row">
+        <th v-if="showEnabled" class="control-head" scope="col" role="columnheader">
           参与
         </th>
-        <th v-if="showIndex" class="index-head" scope="col">
+        <th v-if="showIndex" class="index-head" scope="col" role="columnheader">
           序号
         </th>
-        <th scope="col">
+        <th scope="col" role="columnheader">
           主播名称
         </th>
-        <th class="num-head" scope="col">
+        <th class="num-head" scope="col" role="columnheader">
           房间号
         </th>
-        <th class="num-head" scope="col">
+        <th class="num-head" scope="col" role="columnheader">
           等级
         </th>
-        <th class="num-head" scope="col">
+        <th class="num-head" scope="col" role="columnheader">
           排名
         </th>
-        <th class="num-head" scope="col">
+        <th class="num-head" scope="col" role="columnheader">
           今日亲密度
         </th>
-        <th class="num-head" scope="col">
+        <th class="num-head" scope="col" role="columnheader">
           亲密度
         </th>
-        <th class="control-head" scope="col">
+        <th class="control-head" scope="col" role="columnheader">
           {{ valueLabel }}
         </th>
       </tr>
     </thead>
-    <tbody>
-      <tr v-for="row in rows" :key="row.roomId">
-        <td v-if="showEnabled" class="control-cell" data-label="参与">
+    <tbody role="rowgroup">
+      <tr v-for="row in rows" :key="row.roomId" role="row">
+        <td v-if="showEnabled" class="control-cell" data-label="参与" role="cell">
           <input
             :checked="row.enabled"
             :class="enabledClass"
@@ -89,33 +93,33 @@ const emit = defineEmits<{
             @change="emit('enabledChange', row, ($event.target as HTMLInputElement).checked)"
           >
         </td>
-        <td v-if="showIndex" class="index-cell" data-label="序号">
+        <td v-if="showIndex" class="index-cell" data-label="序号" role="cell">
           {{ row.index }}
         </td>
-        <td class="text-cell" data-label="主播名称" :title="row.name">
+        <th class="text-cell" scope="row" role="rowheader" data-label="主播名称" :title="row.name">
           <a
             class="room-link"
             :href="`https://www.douyu.com/${row.roomId}`"
             target="_blank"
             rel="noopener noreferrer"
           >{{ row.name }}</a>
-        </td>
-        <td class="num-cell" data-label="房间号">
+        </th>
+        <td class="num-cell" data-label="房间号" role="cell">
           {{ row.roomId }}
         </td>
-        <td class="num-cell" data-label="等级">
+        <td class="num-cell" data-label="等级" role="cell">
           {{ row.level }}
         </td>
-        <td class="num-cell" data-label="排名">
+        <td class="num-cell" data-label="排名" role="cell">
           {{ row.rank }}
         </td>
-        <td class="num-cell" data-label="今日亲密度">
+        <td class="num-cell" data-label="今日亲密度" role="cell">
           {{ row.today }}
         </td>
-        <td class="num-cell" data-label="亲密度">
+        <td class="num-cell" data-label="亲密度" role="cell">
           {{ row.intimacy }}
         </td>
-        <td class="control-cell" :data-label="valueLabel">
+        <td class="control-cell" :data-label="valueLabel" role="cell">
           <input
             :value="row.value"
             :class="inputClass"

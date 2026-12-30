@@ -1,5 +1,7 @@
 <script setup lang="ts">
-defineProps<{
+import { computed } from 'vue'
+
+const props = defineProps<{
   inputId: string
   label: string
   modelValue: boolean
@@ -12,16 +14,18 @@ const emit = defineEmits<{
   change: []
   'update:modelValue': [value: boolean]
 }>()
+
+const noteId = computed(() => (props.note ? `${props.inputId}-note` : undefined))
 </script>
 
 <template>
   <div class="field-block">
-    <div v-if="title || note" class="switch-field">
-      <div class="switch-copy">
+    <div :class="{ 'switch-field': Boolean(title || note) }">
+      <div v-if="title || note" class="switch-copy">
         <div v-if="title" class="switch-title">
           {{ title }}
         </div>
-        <div v-if="note" class="switch-note">
+        <div v-if="note" :id="noteId" class="switch-note">
           {{ note }}
         </div>
       </div>
@@ -31,8 +35,10 @@ const emit = defineEmits<{
           :checked="modelValue"
           class="switch-input"
           type="checkbox"
+          role="switch"
           :name="name"
           :aria-label="label"
+          :aria-describedby="noteId"
           @change="(event) => {
             emit('update:modelValue', (event.target as HTMLInputElement).checked)
             emit('change')
@@ -41,20 +47,5 @@ const emit = defineEmits<{
         <span class="switch-slider" />
       </label>
     </div>
-    <label v-else class="switch-control">
-      <input
-        :id="inputId"
-        :checked="modelValue"
-        class="switch-input"
-        type="checkbox"
-        :name="name"
-        :aria-label="label"
-        @change="(event) => {
-          emit('update:modelValue', (event.target as HTMLInputElement).checked)
-          emit('change')
-        }"
-      >
-      <span class="switch-slider" />
-    </label>
   </div>
 </template>

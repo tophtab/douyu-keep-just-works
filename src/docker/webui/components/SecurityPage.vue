@@ -1,22 +1,31 @@
 <script setup lang="ts">
 import { computed, reactive } from 'vue'
+import { formatPasswordTime, useSecurityPage } from '../security'
+import FormField from './FormField.vue'
 import PageSection from './PageSection.vue'
 import PasswordToggle from './PasswordToggle.vue'
 import TaskStatusCard from './TaskStatusCard.vue'
-import { formatPasswordTime, useSecurityPage } from '../security'
 
 const {
   confirmPassword,
+  confirmPasswordError,
   currentPassword,
+  currentPasswordError,
   info,
   isDefaultPassword,
-  mismatch,
   newPassword,
+  newPasswordError,
   saving,
   sourceLabel,
   strength,
   submit,
 } = useSecurityPage()
+
+const currentPasswordHint = computed(() => (
+  info.value?.source === 'env'
+    ? '当前密码来自 WEB_PASSWORD 环境变量；在此修改后会写入 config/auth.json，之后以新密码为准，环境变量不再生效。'
+    : undefined
+))
 
 const passwordPills = computed(() => {
   if (!info.value) {
@@ -61,60 +70,75 @@ function toggleVisible(key: keyof typeof visible): void {
     <PageSection title="修改密码">
       <form class="grid" @submit.prevent="submit">
         <div class="grid cols-3 section-form-grid">
-          <div class="field-block">
-            <label class="field-label" for="security-current">当前密码</label>
-            <div class="auth-input-wrap">
-              <input
-                id="security-current"
-                v-model="currentPassword"
-                name="security-current"
-                :type="visible.current ? 'text' : 'password'"
-                autocomplete="current-password"
-                spellcheck="false"
-              >
-              <PasswordToggle :pressed="visible.current" @toggle="toggleVisible('current')" />
-            </div>
-            <div v-if="info?.source === 'env'" class="helper">
-              当前密码来自 WEB_PASSWORD 环境变量；在此修改后会写入 config/auth.json，之后以新密码为准，环境变量不再生效。
-            </div>
-          </div>
+          <FormField
+            input-id="security-current"
+            label="当前密码"
+            :hint="currentPasswordHint"
+            :error="currentPasswordError"
+          >
+            <template #default="{ ariaDescribedby, ariaInvalid }">
+              <div class="auth-input-wrap">
+                <input
+                  id="security-current"
+                  v-model="currentPassword"
+                  name="security-current"
+                  :type="visible.current ? 'text' : 'password'"
+                  autocomplete="current-password"
+                  spellcheck="false"
+                  :aria-describedby="ariaDescribedby"
+                  :aria-invalid="ariaInvalid"
+                >
+                <PasswordToggle :pressed="visible.current" @toggle="toggleVisible('current')" />
+              </div>
+            </template>
+          </FormField>
 
-          <div class="field-block">
-            <label class="field-label" for="security-new">新密码</label>
-            <div class="auth-input-wrap">
-              <input
-                id="security-new"
-                v-model="newPassword"
-                name="security-new"
-                :type="visible.next ? 'text' : 'password'"
-                autocomplete="new-password"
-                spellcheck="false"
-                placeholder="至少 6 位"
-              >
-              <PasswordToggle :pressed="visible.next" @toggle="toggleVisible('next')" />
-            </div>
-            <div v-if="strength.text" class="helper" :class="strengthTone">
-              {{ strength.text }}
-            </div>
-          </div>
+          <FormField
+            input-id="security-new"
+            label="新密码"
+            hint="至少 6 位"
+            :status="strength.text"
+            :status-tone="strengthTone"
+            :error="newPasswordError"
+          >
+            <template #default="{ ariaDescribedby, ariaInvalid }">
+              <div class="auth-input-wrap">
+                <input
+                  id="security-new"
+                  v-model="newPassword"
+                  name="security-new"
+                  :type="visible.next ? 'text' : 'password'"
+                  autocomplete="new-password"
+                  spellcheck="false"
+                  :aria-describedby="ariaDescribedby"
+                  :aria-invalid="ariaInvalid"
+                >
+                <PasswordToggle :pressed="visible.next" @toggle="toggleVisible('next')" />
+              </div>
+            </template>
+          </FormField>
 
-          <div class="field-block">
-            <label class="field-label" for="security-confirm">确认新密码</label>
-            <div class="auth-input-wrap">
-              <input
-                id="security-confirm"
-                v-model="confirmPassword"
-                name="security-confirm"
-                :type="visible.confirm ? 'text' : 'password'"
-                autocomplete="new-password"
-                spellcheck="false"
-              >
-              <PasswordToggle :pressed="visible.confirm" @toggle="toggleVisible('confirm')" />
-            </div>
-            <div v-if="mismatch" class="helper tone-danger">
-              两次输入的新密码不一致
-            </div>
-          </div>
+          <FormField
+            input-id="security-confirm"
+            label="确认新密码"
+            :error="confirmPasswordError"
+          >
+            <template #default="{ ariaDescribedby, ariaInvalid }">
+              <div class="auth-input-wrap">
+                <input
+                  id="security-confirm"
+                  v-model="confirmPassword"
+                  name="security-confirm"
+                  :type="visible.confirm ? 'text' : 'password'"
+                  autocomplete="new-password"
+                  spellcheck="false"
+                  :aria-describedby="ariaDescribedby"
+                  :aria-invalid="ariaInvalid"
+                >
+                <PasswordToggle :pressed="visible.confirm" @toggle="toggleVisible('confirm')" />
+              </div>
+            </template>
+          </FormField>
         </div>
 
         <div class="actions">

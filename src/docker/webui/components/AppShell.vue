@@ -85,6 +85,11 @@ function toggleDrawer(): void {
   drawerOpen.value = true
 }
 
+function skipToMain(): void {
+  const main = document.getElementById('main-content')
+  main?.focus()
+}
+
 // 抽屉打开时锁滚动，关闭或切回桌面端时恢复
 watch(isDrawerModalActive, (open) => {
   document.body.classList.toggle('drawer-locked', open)
@@ -97,6 +102,10 @@ onBeforeUnmount(() => {
 
 <template>
   <div id="app-shell" class="shell">
+    <a class="skip-link" href="#main-content" @click.prevent="skipToMain">
+      跳到主要内容
+    </a>
+
     <div
       class="drawer-backdrop"
       :class="{ 'drawer-backdrop-visible': drawerOpen }"
@@ -121,8 +130,8 @@ onBeforeUnmount(() => {
       @close="closeDrawer()"
     />
 
-    <main class="main" :inert="isMobileViewport && drawerOpen">
-      <div class="mobile-bar">
+    <main id="main-content" class="main" tabindex="-1" :inert="isMobileViewport && drawerOpen">
+      <header class="header">
         <button
           ref="mobileBarBtnRef"
           class="mobile-bar-btn"
@@ -138,23 +147,11 @@ onBeforeUnmount(() => {
             <path d="M3 18h18" />
           </svg>
         </button>
-        <div class="mobile-bar-title">
+        <div class="header-title-group">
           <span class="mobile-bar-app">{{ appName }}</span>
-          <span class="mobile-bar-page">{{ activePageMeta.title }}</span>
-        </div>
-        <TopToolbar
-          :refresh-loading="overviewPage.refreshLoading.value"
-          :refresh-overview-title="overviewPage.refreshOverviewTitle.value"
-          @refresh="emit('refreshOverview')"
-          @logout="emit('logout')"
-        />
-      </div>
-
-      <div class="header">
-        <div>
-          <h2 id="page-title" class="page-title">
+          <h1 id="page-title" class="page-title">
             {{ activePageMeta.title }}
-          </h2>
+          </h1>
           <p v-if="activePageMeta.subtitle" id="page-subtitle" class="page-subtitle">
             {{ activePageMeta.subtitle }}
           </p>
@@ -165,7 +162,7 @@ onBeforeUnmount(() => {
           @refresh="emit('refreshOverview')"
           @logout="emit('logout')"
         />
-      </div>
+      </header>
 
       <section id="page-overview" class="page" :class="{ active: activeTab === 'overview' }" role="tabpanel" aria-labelledby="tab-overview" tabindex="0" :aria-hidden="activeTab === 'overview' ? 'false' : 'true'" :hidden="activeTab !== 'overview'">
         <OverviewPage v-if="activeTab === 'overview'" :state="overviewPage" />

@@ -3,6 +3,7 @@ import SchedulePicker from './SchedulePicker.vue'
 
 defineProps<{
   inputId: string
+  invalid?: boolean
   modelValue: string
   name: string
   previewId: string
@@ -36,13 +37,22 @@ function applyPickedCron(value: string): void {
         autocomplete="off"
         autocapitalize="off"
         spellcheck="false"
+        :aria-invalid="invalid ? 'true' : undefined"
+        :aria-describedby="previewText ? previewId : undefined"
         @input="(event) => {
           emit('update:modelValue', (event.target as HTMLInputElement).value)
           emit('input')
         }"
       >
     </div>
-    <div v-if="previewText" :id="previewId" class="helper cron-preview" role="status" aria-live="polite">
+    <div
+      v-if="previewText"
+      :id="previewId"
+      class="helper cron-preview"
+      :class="{ 'tone-danger': invalid }"
+      :role="invalid ? 'alert' : 'status'"
+      :aria-live="invalid ? undefined : 'polite'"
+    >
       {{ previewText }}
     </div>
   </div>

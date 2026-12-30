@@ -34,9 +34,9 @@ withDefaults(defineProps<{
         <div v-if="kicker !== ''" class="section-kicker">
           {{ kicker }}
         </div>
-        <h3 class="task-card-title">
+        <h2 class="task-card-title">
           {{ title }}
-        </h3>
+        </h2>
       </div>
     </div>
     <div class="task-card-pills">

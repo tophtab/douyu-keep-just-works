@@ -23,19 +23,16 @@ const {
   refreshLogs,
   refreshLogDays,
   selectDay,
+  toggleAutoRefresh,
 } = useLogsPage(toRef(props, 'activeTab'), toRef(props, 'authenticated'))
 
 function onDayChange(event: Event): void {
-  selectDay((event.target as HTMLSelectElement).value)
-}
-
-function toggleAutoRefresh(): void {
-  logsAutoRefresh.value = !logsAutoRefresh.value
+  void selectDay((event.target as HTMLSelectElement).value)
 }
 
 function reloadDays(): void {
-  refreshLogDays()
-  refreshLogs()
+  void refreshLogDays()
+  void refreshLogs()
 }
 </script>
 
@@ -58,7 +55,7 @@ function reloadDays(): void {
         </svg>
       </button>
     </template>
-    <p id="logs-summary" class="subtle" role="status" aria-live="polite">
+    <p id="logs-summary" class="subtle">
       {{ logsSummary }}
     </p>
     <div class="actions">

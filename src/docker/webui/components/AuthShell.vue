@@ -48,7 +48,7 @@ function updatePassword(event: Event): void {
 </script>
 
 <template>
-  <div id="auth-shell" class="auth-shell">
+  <main id="auth-shell" class="auth-shell" tabindex="-1">
     <div class="auth-card">
       <section class="auth-panel" aria-labelledby="auth-title">
         <div class="auth-brand">
@@ -111,5 +111,5 @@ function updatePassword(event: Event): void {
         </form>
       </section>
     </div>
-  </div>
+  </main>
 </template>

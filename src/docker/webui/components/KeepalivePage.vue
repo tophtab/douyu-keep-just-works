@@ -13,6 +13,7 @@ const {
   handleKeepaliveModelChange,
   handleKeepaliveToggle,
   keepaliveCron,
+  keepaliveCronPreview,
   keepaliveCronPreviewText,
   keepaliveEmptyText,
   keepaliveEnabled,
@@ -50,6 +51,7 @@ const {
           input-id="keepalive-cron"
           name="keepalive-cron"
           preview-id="keepalive-cron-preview"
+          :invalid="Boolean(keepaliveCronPreview.error)"
           :preview-text="keepaliveCronPreviewText"
           @input="loadKeepaliveCronPreview"
         />
@@ -74,10 +76,12 @@ const {
       </template>
       <TableSection
         id="keepalive-table-wrap"
+        label="保活任务房间分配列表"
         :show-table="showKeepaliveTable"
         :empty-text="keepaliveEmptyText"
       >
         <AllocationTable
+          caption="保活任务房间分配列表"
           table-class="keepalive-table"
           input-class="keepalive-value"
           input-name-prefix="keepalive-value"

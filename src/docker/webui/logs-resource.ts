@@ -1,6 +1,7 @@
 import type { Ref } from 'vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { formatDate } from './datetime'
+import { announceAssertive, announcePolite } from './live-announcer'
 import { clearLogs, loadLogDays, loadLogs, logs, logsAutoRefresh, logsClearing, logsDays, logsError, logsLoading, logsRefreshedAt, logsSelectedDay } from './resource-state'
 
 function isDocumentHidden(): boolean {
@@ -39,9 +40,28 @@ export function useLogsPage(activeTab: Readonly<Ref<string>>, authenticated: Rea
     return `当前 ${logs.value.length} 条日志，实时视图最多 500 条；磁盘保留 30 天。最近刷新：${refreshedAt}`
   })
 
-  function selectDay(day: string): void {
+  async function selectDay(day: string): Promise<void> {
     logsSelectedDay.value = day
-    void loadLogs()
+    const ok = await loadLogs()
+    if (ok === true) {
+      announcePolite(`已切换到${activeDayLabel.value}，共 ${logs.value.length} 条日志`)
+    } else if (ok === false && logsError.value) {
+      announceAssertive(`加载日志失败：${logsError.value}`)
+    }
+  }
+
+  async function refreshLogs(): Promise<void> {
+    const ok = await loadLogs(true)
+    if (ok === true) {
+      announcePolite(`日志已刷新，当前共 ${logs.value.length} 条`)
+    } else if (ok === false && logsError.value) {
+      announceAssertive(`加载日志失败：${logsError.value}`)
+    }
+  }
+
+  function toggleAutoRefresh(): void {
+    logsAutoRefresh.value = !logsAutoRefresh.value
+    announcePolite(logsAutoRefresh.value ? '已开启日志自动刷新' : '已关闭日志自动刷新')
   }
 
   function pollLogsIfNeeded(): void {
@@ -55,7 +75,11 @@ export function useLogsPage(activeTab: Readonly<Ref<string>>, authenticated: Rea
         lastDateKey = currentDateKey
         void loadLogDays()
       }
-      void loadLogs()
+      void loadLogs().then((ok) => {
+        if (ok === false && logsError.value) {
+          announceAssertive(`加载日志失败：${logsError.value}`, { deduplicate: true })
+        }
+      })
     }
   }
 
@@ -116,8 +140,9 @@ export function useLogsPage(activeTab: Readonly<Ref<string>>, authenticated: Rea
     logsSelectedDay,
     logsSummary,
     logBoxRef,
-    refreshLogs: () => loadLogs(true),
+    refreshLogs,
     refreshLogDays: () => loadLogDays(),
     selectDay,
+    toggleAutoRefresh,
   }
 }

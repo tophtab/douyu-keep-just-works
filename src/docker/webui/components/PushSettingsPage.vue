@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useCronPreview } from '../composables/use-cron-preview'
+import { usePushReportPage } from '../push-report'
 import ActionBar from './ActionBar.vue'
 import CronField from './CronField.vue'
 import EnableSwitch from './EnableSwitch.vue'
+import FormField from './FormField.vue'
 import PageSection from './PageSection.vue'
 import PasswordToggle from './PasswordToggle.vue'
 import TaskSettingsSection from './TaskSettingsSection.vue'
 import TaskStatusCard from './TaskStatusCard.vue'
-import { usePushReportPage } from '../push-report'
 
 const {
   channel,
@@ -31,6 +33,23 @@ const {
   summary,
   testChannel,
 } = usePushReportPage()
+
+const {
+  cronPreview,
+  cronPreviewText,
+  ensureCronPreview,
+  loadCronPreview,
+} = useCronPreview(() => cron.value)
+
+watch(cron, () => {
+  void ensureCronPreview()
+}, { immediate: true })
+
+const channelTokenHint = computed(() => (
+  channel.value?.tokenSet
+    ? `已配置 ${channel.value.tokenPreview}，留空表示保持现有令牌不变`
+    : '粘贴 MagicPush endpoint token'
+))
 
 const pushPills = computed(() => {
   if (!snapshot.value) {
@@ -123,7 +142,9 @@ function handleChannelAction(index: number): void {
           input-id="push-report-cron"
           name="push-report-cron"
           preview-id="push-report-cron-preview"
-          preview-text=""
+          :invalid="Boolean(cronPreview.error)"
+          :preview-text="cronPreviewText"
+          @input="loadCronPreview"
         />
       </template>
       <template #actions>
@@ -155,21 +176,27 @@ function handleChannelAction(index: number): void {
           >
         </div>
 
-        <div class="field-block">
-          <label class="field-label" for="push-channel-token">Endpoint 令牌</label>
-          <div class="auth-input-wrap">
-            <input
-              id="push-channel-token"
-              v-model="channelToken"
-              name="push-channel-token"
-              :type="tokenVisible ? 'text' : 'password'"
-              autocomplete="new-password"
-              spellcheck="false"
-              :placeholder="channel?.tokenSet ? `已配置 ${channel.tokenPreview}（留空不修改）` : '粘贴 MagicPush endpoint token'"
-            >
-            <PasswordToggle :pressed="tokenVisible" @toggle="tokenVisible = !tokenVisible" />
-          </div>
-        </div>
+        <FormField
+          input-id="push-channel-token"
+          label="Endpoint 令牌"
+          :hint="channelTokenHint"
+        >
+          <template #default="{ ariaDescribedby, ariaInvalid }">
+            <div class="auth-input-wrap">
+              <input
+                id="push-channel-token"
+                v-model="channelToken"
+                name="push-channel-token"
+                :type="tokenVisible ? 'text' : 'password'"
+                autocomplete="new-password"
+                spellcheck="false"
+                :aria-describedby="ariaDescribedby"
+                :aria-invalid="ariaInvalid"
+              >
+              <PasswordToggle :pressed="tokenVisible" @toggle="tokenVisible = !tokenVisible" />
+            </div>
+          </template>
+        </FormField>
 
         <div class="field-block">
           <label class="field-label" for="push-channel-mode">消息格式</label>

@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import type { PassportQrLoginPublicStatus } from '../../../core/types'
+import { computed, watch } from 'vue'
 import { useCookieLoginPage } from '../cookie'
+import { announcePolite } from '../live-announcer'
 import ActionBar from './ActionBar.vue'
 import PageSection from './PageSection.vue'
+import type { StatusStepItem } from './StatusStepList.vue'
+import StatusStepList from './StatusStepList.vue'
 import TaskStatusCard from './TaskStatusCard.vue'
 
 const {
@@ -36,6 +40,25 @@ function isPassportQrScanned(status: PassportQrLoginPublicStatus): boolean {
 function isPassportQrConfirmed(status: PassportQrLoginPublicStatus): boolean {
   return status.passportSaved || status.mainSaved || status.yubaSaved
 }
+
+const passportQrSteps = computed<StatusStepItem[]>(() => {
+  const status = passportQrLogin.value
+  if (!status) {
+    return []
+  }
+  return [
+    { key: 'scan', label: '扫码', state: isPassportQrScanned(status) ? 'ok' : 'pending' },
+    { key: 'confirm', label: '确认', state: isPassportQrConfirmed(status) ? 'ok' : 'pending' },
+    { key: 'main', label: '主站', state: status.mainSaved ? 'ok' : 'pending' },
+    { key: 'yuba', label: '鱼吧', state: status.yubaSaved ? 'ok' : (status.canRetryYuba ? 'warn' : 'pending') },
+  ]
+})
+
+watch(passportQrLoginText, (nextText, prevText) => {
+  if (nextText && nextText !== prevText) {
+    announcePolite(nextText, { deduplicate: true })
+  }
+})
 </script>
 
 <template>
@@ -77,7 +100,7 @@ function isPassportQrConfirmed(status: PassportQrLoginPublicStatus): boolean {
         ]"
         @action="handleManualCookieAction"
       />
-      <div v-if="passportQrLogin" class="passport-qr-panel" role="status" aria-live="polite">
+      <div v-if="passportQrLogin" class="passport-qr-panel">
         <img
           v-if="passportQrLogin.qrImageDataUrl"
           class="passport-qr-image"
@@ -91,12 +114,7 @@ function isPassportQrConfirmed(status: PassportQrLoginPublicStatus): boolean {
           <div class="mini-value">
             {{ passportQrLoginText }}
           </div>
-          <div class="passport-qr-steps" aria-label="扫码登录进度">
-            <span :class="{ ok: isPassportQrScanned(passportQrLogin) }">扫码</span>
-            <span :class="{ ok: isPassportQrConfirmed(passportQrLogin) }">确认</span>
-            <span :class="{ ok: passportQrLogin.mainSaved }">主站</span>
-            <span :class="{ ok: passportQrLogin.yubaSaved, warn: passportQrLogin.canRetryYuba }">鱼吧</span>
-          </div>
+          <StatusStepList label="扫码登录进度" :steps="passportQrSteps" />
           <div class="actions passport-qr-actions">
             <button
               v-if="passportQrLogin.canRetryYuba"

@@ -155,6 +155,32 @@
   min-height:100vh;
   display:flex;
 }
+.skip-link{
+  position:fixed;
+  top:12px;
+  left:12px;
+  z-index:1100;
+  padding:10px 16px;
+  border-radius:999px;
+  background:var(--accent-gradient);
+  color:var(--on-accent);
+  font-size:14px;
+  font-weight:700;
+  text-decoration:none;
+  box-shadow:var(--btn-shadow);
+  transform:translateY(-200%);
+  opacity:0;
+  pointer-events:none;
+}
+.skip-link:focus,
+.skip-link:focus-visible{
+  transform:translateY(0);
+  opacity:1;
+  pointer-events:auto;
+  outline:2px solid var(--focus-outline);
+  outline-offset:var(--focus-outline-offset);
+  box-shadow:var(--focus-ring), var(--btn-shadow);
+}
 .sidebar{
   position:sticky;
   top:0;
@@ -350,12 +376,20 @@ select:focus-visible,
   min-width:0;
   padding:24px;
 }
+.main:focus-visible{
+  outline:2px solid var(--focus-outline);
+  outline-offset:-2px;
+}
 .header{
   display:flex;
   justify-content:space-between;
   align-items:flex-start;
   gap:16px;
   margin-bottom:18px;
+}
+.header-title-group{
+  min-width:0;
+  flex:1;
 }
 .page-title{
   margin:0;
@@ -392,10 +426,7 @@ select:focus-visible,
   stroke-linecap:round;
   stroke-linejoin:round;
 }
-/* 移动端顶栏与抽屉：桌面端全部隐藏 */
-.mobile-bar{
-  display:none;
-}
+/* 移动端顶栏元素与抽屉遮罩：桌面端隐藏 */
 .drawer-backdrop{
   display:none;
 }
@@ -403,7 +434,7 @@ body.drawer-locked{
   overflow:hidden;
 }
 .mobile-bar-btn{
-  display:inline-flex;
+  display:none;
   align-items:center;
   justify-content:center;
   flex:0 0 auto;
@@ -434,26 +465,13 @@ body.drawer-locked{
 @keyframes icon-spin{
   to{transform:rotate(360deg)}
 }
-.mobile-bar-title{
-  display:flex;
-  flex-direction:column;
-  min-width:0;
-  flex:1;
-  line-height:1.25;
-}
 .mobile-bar-app{
+  display:none;
   font-size:11px;
   font-weight:700;
   letter-spacing:.08em;
   text-transform:uppercase;
   color:var(--muted);
-  white-space:nowrap;
-  overflow:hidden;
-  text-overflow:ellipsis;
-}
-.mobile-bar-page{
-  font-size:17px;
-  font-weight:800;
   white-space:nowrap;
   overflow:hidden;
   text-overflow:ellipsis;

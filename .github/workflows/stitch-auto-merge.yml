@@ -1,0 +1,196 @@
+name: Stitch Auto-Merge
+
+on:
+  workflow_run:
+    workflows:
+      - Docker Build & Push
+      - Build fnOS FPK
+    types:
+      - completed
+
+permissions: {}
+
+concurrency:
+  group: stitch-auto-merge-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  auto-merge:
+    name: Auto-merge Stitch PR
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository != null &&
+      github.event.workflow_run.head_repository.fork == false &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      checks: read
+      contents: write
+      pull-requests: write
+      statuses: read
+    steps:
+      - name: Verify PR and squash-merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+          ALLOWED_AUTHOR: google-labs-stitch[bot]
+          TARGET_BASE_BRANCH: master
+        run: |
+          set -euo pipefail
+
+          echo "Evaluating ${WORKFLOW_NAME} completion for commit ${HEAD_SHA}"
+
+          # Find open pull requests targeting the base branch with matching head SHA.
+          prs_json="$(
+            gh api --paginate \
+              "repos/${REPO}/pulls?state=open&base=${TARGET_BASE_BRANCH}&per_page=100" \
+              | jq -s 'add // []'
+          )"
+
+          mapfile -t matching_pr_numbers < <(
+            jq -r \
+              --arg head_sha "${HEAD_SHA}" \
+              --arg repo "${REPO}" \
+              --arg base_branch "${TARGET_BASE_BRANCH}" \
+              --arg author "${ALLOWED_AUTHOR}" \
+              '.[]
+              | select(.state == "open")
+              | select(.draft == false)
+              | select(.base.ref == $base_branch)
+              | select(.base.repo.full_name == $repo)
+              | select(.head.sha == $head_sha)
+              | select(.head.repo != null)
+              | select(.head.repo.fork == false)
+              | select(.head.repo.full_name == $repo)
+              | select(.user.login == $author and .user.type == "Bot")
+              | .number' <<<"${prs_json}"
+          )
+
+          if (( ${#matching_pr_numbers[@]} == 0 )); then
+            echo "No eligible non-draft, non-fork Stitch PR found for ${HEAD_SHA}; skipping."
+            exit 0
+          fi
+
+          # Ensure all pull_request workflow runs for HEAD_SHA have completed successfully
+          # (taking the latest run per workflow_id to handle re-runs cleanly).
+          workflow_runs_json="$(
+            gh api --paginate \
+              "repos/${REPO}/actions/runs?head_sha=${HEAD_SHA}&event=pull_request&per_page=100" \
+              --jq '.workflow_runs[]' \
+              | jq -s '.'
+          )"
+
+          latest_workflow_runs_json="$(
+            jq 'group_by(.workflow_id) | map(sort_by(.created_at) | last)' <<<"${workflow_runs_json}"
+          )"
+
+          successful_workflows="$(
+            jq '[.[] | select(.status == "completed" and .conclusion == "success")] | length' \
+              <<<"${latest_workflow_runs_json}"
+          )"
+          incomplete_or_failed_workflows="$(
+            jq '[.[] | select(.status != "completed" or (.conclusion != "success" and .conclusion != "neutral" and .conclusion != "skipped"))] | length' \
+              <<<"${latest_workflow_runs_json}"
+          )"
+
+          if (( successful_workflows == 0 || incomplete_or_failed_workflows > 0 )); then
+            echo "Not all pull_request workflow runs have succeeded for ${HEAD_SHA}; skipping."
+            jq -r '.[] | "  - \(.name): status=\(.status) conclusion=\(.conclusion)"' <<<"${latest_workflow_runs_json}"
+            exit 0
+          fi
+
+          # Ensure all latest check runs on HEAD_SHA have completed successfully.
+          check_runs_json="$(
+            gh api --paginate \
+              "repos/${REPO}/commits/${HEAD_SHA}/check-runs?filter=latest&per_page=100" \
+              --jq '.check_runs[]' \
+              | jq -s '.'
+          )"
+
+          successful_checks="$(
+            jq '[.[] | select(.status == "completed" and .conclusion == "success")] | length' \
+              <<<"${check_runs_json}"
+          )"
+          incomplete_or_failed_checks="$(
+            jq '[.[] | select(.status != "completed" or (.conclusion != "success" and .conclusion != "neutral" and .conclusion != "skipped"))] | length' \
+              <<<"${check_runs_json}"
+          )"
+
+          if (( successful_checks == 0 || incomplete_or_failed_checks > 0 )); then
+            echo "Not all check runs have succeeded for ${HEAD_SHA}; skipping."
+            jq -r '.[] | "  - \(.name): status=\(.status) conclusion=\(.conclusion)"' <<<"${check_runs_json}"
+            exit 0
+          fi
+
+          # Ensure combined commit status (if any legacy status contexts exist) is green.
+          combined_status_json="$(
+            gh api "repos/${REPO}/commits/${HEAD_SHA}/status"
+          )"
+          status_count="$(jq -r '.total_count' <<<"${combined_status_json}")"
+          status_state="$(jq -r '.state' <<<"${combined_status_json}")"
+          if (( status_count > 0 )) && [[ "${status_state}" != "success" ]]; then
+            echo "Combined commit status for ${HEAD_SHA} is '${status_state}' (count=${status_count}); skipping."
+            exit 0
+          fi
+
+          for pr_number in "${matching_pr_numbers[@]}"; do
+            # Re-fetch full PR details to verify mergeability and guard against races.
+            pr_json=""
+            mergeable="null"
+            mergeable_state=""
+            for attempt in 1 2 3; do
+              pr_json="$(gh api "repos/${REPO}/pulls/${pr_number}")"
+              mergeable="$(jq -r '.mergeable' <<<"${pr_json}")"
+              mergeable_state="$(jq -r '.mergeable_state // ""' <<<"${pr_json}")"
+              if [[ "${mergeable}" != "null" ]]; then
+                break
+              fi
+              echo "PR #${pr_number} mergeability is still computing (attempt ${attempt}/3); waiting..."
+              sleep 5
+            done
+
+            is_eligible="$(
+              jq -r \
+                --arg head_sha "${HEAD_SHA}" \
+                --arg repo "${REPO}" \
+                --arg base_branch "${TARGET_BASE_BRANCH}" \
+                --arg author "${ALLOWED_AUTHOR}" \
+                '(
+                  .state == "open" and
+                  .draft == false and
+                  .base.ref == $base_branch and
+                  .base.repo.full_name == $repo and
+                  .head.sha == $head_sha and
+                  .head.repo != null and
+                  .head.repo.fork == false and
+                  .head.repo.full_name == $repo and
+                  .user.login == $author and
+                  .user.type == "Bot"
+                )' <<<"${pr_json}"
+            )"
+
+            if [[ "${is_eligible}" != "true" ]]; then
+              echo "PR #${pr_number} failed final eligibility verification; skipping."
+              continue
+            fi
+
+            if [[ "${mergeable}" != "true" ]]; then
+              echo "PR #${pr_number} is not mergeable (mergeable=${mergeable}, mergeable_state=${mergeable_state}); skipping."
+              continue
+            fi
+
+            if [[ "${mergeable_state}" == "dirty" || "${mergeable_state}" == "blocked" || "${mergeable_state}" == "behind" ]]; then
+              echo "PR #${pr_number} has mergeable_state='${mergeable_state}'; skipping."
+              continue
+            fi
+
+            echo "All checks passed. Squash-merging Stitch PR #${pr_number} (${HEAD_SHA})..."
+            gh pr merge "${pr_number}" \
+              -R "${REPO}" \
+              --squash \
+              --match-head-commit "${HEAD_SHA}"
+          done

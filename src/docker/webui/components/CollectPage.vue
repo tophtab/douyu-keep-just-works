@@ -7,6 +7,7 @@ import TaskStatusCard from './TaskStatusCard.vue'
 
 const {
   collectCron,
+  collectCronPreview,
   collectCronPreviewText,
   collectEnabled,
   collectTaskCard,
@@ -40,6 +41,7 @@ const {
           input-id="collect-cron"
           name="collect-cron"
           preview-id="collect-cron-preview"
+          :invalid="Boolean(collectCronPreview.error)"
           :preview-text="collectCronPreviewText"
           @input="loadCollectCronPreview"
         />

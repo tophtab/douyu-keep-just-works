@@ -283,6 +283,50 @@
   line-height:1.5;
   white-space:nowrap;
 }
+.schedule-popover-head{
+  grid-column:1 / -1;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+}
+.schedule-popover-title{
+  font-size:13px;
+  font-weight:700;
+  color:var(--text);
+}
+.schedule-close-btn{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  width:28px;
+  height:28px;
+  padding:0;
+  border:1px solid var(--line-strong);
+  border-radius:8px;
+  background:var(--surface-soft);
+  color:var(--text);
+  cursor:pointer;
+}
+.schedule-close-btn:hover{
+  border-color:var(--accent);
+  color:var(--accent);
+}
+.schedule-close-btn:focus-visible{
+  border-color:var(--accent);
+  outline:2px solid var(--focus-outline);
+  outline-offset:var(--focus-outline-offset);
+  box-shadow:var(--focus-ring);
+}
+.schedule-close-btn svg{
+  width:14px;
+  height:14px;
+  fill:none;
+  stroke:currentColor;
+  stroke-width:2;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+}
 .schedule-popover select,
 .schedule-popover input{
   padding:8px;
@@ -291,6 +335,21 @@
 }
 .schedule-popover input.is-invalid{
   border-color:var(--danger);
+}
+.schedule-errors{
+  grid-column:1 / -1;
+  display:grid;
+  gap:4px;
+  padding:8px 10px;
+  border:1px solid var(--danger-border);
+  border-radius:10px;
+  background:var(--danger-soft);
+  color:var(--danger-text);
+  font-size:12px;
+  line-height:1.5;
+}
+.schedule-error-item{
+  margin:0;
 }
 .field-label{
   display:block;
@@ -604,30 +663,49 @@ textarea{
   min-width:0;
   flex:1;
 }
-.passport-qr-steps{
-  margin-top:12px;
+.status-step-list{
+  margin:12px 0 0;
+  padding:0;
+  list-style:none;
   display:flex;
   flex-wrap:wrap;
   gap:8px;
 }
-.passport-qr-steps span{
+.status-step-item{
   display:inline-flex;
   align-items:center;
+  gap:5px;
   min-height:26px;
-  padding:3px 9px;
+  padding:3px 10px;
   border-radius:999px;
+  border:1px dashed var(--line-strong);
   font-size:12px;
   font-weight:700;
   background:rgba(120,138,160,.14);
   color:var(--muted);
 }
-.passport-qr-steps span.ok{
+.status-step-item.is-ok{
+  border-style:solid;
+  border-color:var(--success);
   background:rgba(39,178,127,.16);
   color:var(--success);
 }
-.passport-qr-steps span.warn{
+.status-step-item.is-warn{
+  border-width:2px;
+  border-style:double;
+  border-color:var(--warning);
   background:rgba(248,184,76,.16);
   color:var(--warning);
+}
+.status-step-icon{
+  width:13px;
+  height:13px;
+  flex:0 0 auto;
+  fill:none;
+  stroke:currentColor;
+  stroke-width:2;
+  stroke-linecap:round;
+  stroke-linejoin:round;
 }
 .passport-qr-actions{
   margin-top:14px;

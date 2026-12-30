@@ -37,20 +37,22 @@ const {
     </PageSection>
 
     <TableSection
+      label="背包礼物列表"
       :show-table="showOverviewBackpackTable"
       :empty-text="overviewBackpackEmptyText"
     >
-      <ExpiringBackpackTable :rows="overviewBackpackRows" />
+      <ExpiringBackpackTable caption="背包礼物列表" :rows="overviewBackpackRows" />
     </TableSection>
 
     <div v-if="overviewFansFeedbackText" class="status-box" role="status" aria-live="polite">
       {{ overviewFansFeedbackText }}
     </div>
     <TableSection
+      label="粉丝牌状态列表"
       :show-table="showOverviewFansTable"
       :empty-text="overviewFansEmptyText"
     >
-      <FansStatusTable :rows="overviewFansRows" show-double-status />
+      <FansStatusTable caption="粉丝牌状态列表" :rows="overviewFansRows" show-double-status />
     </TableSection>
   </div>
 </template>

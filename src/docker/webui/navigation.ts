@@ -98,6 +98,15 @@ const PAGE_META_BY_TAB = new Map<WebUiPageTab, WebUiPageMeta>(
   WEBUI_PAGE_TABS.map(tab => [tab.key, tab]),
 )
 
+export function formatDocumentTitle(authenticated: boolean, pageTitle: string, appName: string): string {
+  const safeAppName = appName.trim() || 'DOUYU-KEEP'
+  if (!authenticated) {
+    return `登录 - ${safeAppName}`
+  }
+  const safePageTitle = pageTitle.trim() || WEBUI_PAGE_TABS[0].title
+  return `${safePageTitle} - ${safeAppName}`
+}
+
 export function normalizePagePath(path: string): string {
   if (!path || path === '/') {
     return '/'

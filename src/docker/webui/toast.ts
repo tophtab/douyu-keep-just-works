@@ -1,5 +1,6 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { WEBUI_APP_EVENTS } from './app-events'
+import { announceAssertive, announcePolite } from './live-announcer'
 
 interface ToastEventDetail {
   message?: unknown
@@ -25,19 +26,13 @@ export function showToast(message: string, ok: boolean): void {
 }
 
 export function useToastRegion() {
-  const toastLiveMessage = ref('')
   const toastMessage = ref('')
   const toastOk = ref(false)
   const toastVisible = ref(false)
 
-  let liveTimer: ReturnType<typeof setTimeout> | null = null
   let toastTimer: ReturnType<typeof setTimeout> | null = null
 
   function clearToastTimers(): void {
-    if (liveTimer) {
-      clearTimeout(liveTimer)
-      liveTimer = null
-    }
     if (toastTimer) {
       clearTimeout(toastTimer)
       toastTimer = null
@@ -52,18 +47,20 @@ export function useToastRegion() {
 
     clearToastTimers()
 
-    toastLiveMessage.value = ''
+    const isOk = Boolean(ok)
     toastMessage.value = normalizedMessage
-    toastOk.value = Boolean(ok)
+    toastOk.value = isOk
     toastVisible.value = true
 
-    liveTimer = window.setTimeout(() => {
-      toastLiveMessage.value = normalizedMessage
-      liveTimer = null
-    }, 0)
+    if (isOk) {
+      announcePolite(normalizedMessage)
+    } else {
+      announceAssertive(normalizedMessage)
+    }
 
     toastTimer = window.setTimeout(() => {
       toastVisible.value = false
+      toastMessage.value = ''
       toastTimer = null
     }, 3200)
   }
@@ -83,7 +80,6 @@ export function useToastRegion() {
   })
 
   return {
-    toastLiveMessage,
     toastMessage,
     toastOk,
     toastVisible,

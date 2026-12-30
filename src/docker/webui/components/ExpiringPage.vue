@@ -13,6 +13,7 @@ const {
   expiringBackpackEmptyText,
   expiringBackpackRows,
   expiringCron,
+  expiringCronPreview,
   expiringCronPreviewText,
   expiringEnabled,
   expiringFanRows,
@@ -55,6 +56,7 @@ const {
           input-id="expiring-cron"
           name="expiring-cron"
           preview-id="expiring-cron-preview"
+          :invalid="Boolean(expiringCronPreview.error)"
           :preview-text="expiringCronPreviewText"
           @input="loadExpiringCronPreview"
         />
@@ -83,17 +85,20 @@ const {
       </template>
       <TableSection
         id="expiring-backpack-wrap"
+        label="临期背包礼物列表"
         :show-table="showExpiringBackpackTable"
         :empty-text="expiringBackpackEmptyText"
       >
-        <ExpiringBackpackTable :rows="expiringBackpackRows" />
+        <ExpiringBackpackTable caption="临期背包礼物列表" :rows="expiringBackpackRows" />
       </TableSection>
       <TableSection
         id="expiring-table-wrap"
+        label="临期任务房间分配列表"
         :show-table="showExpiringTable"
         :empty-text="expiringTableEmptyText"
       >
         <AllocationTable
+          caption="临期任务房间分配列表"
           table-class="expiring-table"
           input-class="expiring-value"
           input-name-prefix="expiring-value"

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import type { ThemeMode } from '../../core/types'
+import { nextTick, watch } from 'vue'
+import { useAuthSession } from './auth'
 import AppShell from './components/AppShell.vue'
 import AuthShell from './components/AuthShell.vue'
-import { watch } from 'vue'
-import { useAuthSession } from './auth'
-import { usePageNavigation } from './navigation'
+import LiveAnnouncer from './components/LiveAnnouncer.vue'
+import { formatDocumentTitle, usePageNavigation } from './navigation'
 import { useOverviewPage } from './overview'
 import { clearProtectedState, loadActiveTabData, loadProtectedData } from './resource-state'
 import { useThemeMode } from './theme'
@@ -61,7 +62,6 @@ const {
 } = useThemeMode(bootstrap.initialThemeMode)
 
 const {
-  toastLiveMessage,
   toastMessage,
   toastOk,
   toastVisible,
@@ -73,6 +73,22 @@ watch([authenticated, activeTab], ([nextAuthenticated, nextTab]) => {
   if (nextAuthenticated) {
     void loadActiveTabData(nextTab)
   }
+})
+
+watch([authenticated, activePageMeta], ([nextAuthenticated, pageMeta]) => {
+  document.title = formatDocumentTitle(nextAuthenticated, pageMeta.title, bootstrap.appName)
+}, { immediate: true })
+
+watch(authenticated, async (nextAuthenticated, prevAuthenticated) => {
+  if (nextAuthenticated === prevAuthenticated) {
+    return
+  }
+  await nextTick()
+  if (nextAuthenticated) {
+    document.getElementById('main-content')?.focus()
+    return
+  }
+  document.getElementById('web-password-input')?.focus()
 })
 </script>
 
@@ -105,13 +121,11 @@ watch([authenticated, activeTab], ([nextAuthenticated, nextTab]) => {
     @logout="logout"
   />
 
-  <div id="toast-live" class="sr-only" role="status" aria-live="polite" aria-atomic="true">
-    {{ toastLiveMessage }}
-  </div>
+  <LiveAnnouncer />
   <div
     id="toast"
     class="toast"
-    :aria-hidden="toastVisible ? 'false' : 'true'"
+    aria-hidden="true"
     :style="{
       background: toastOk ? '#15803d' : '#dc2626',
       display: toastVisible ? 'block' : 'none',

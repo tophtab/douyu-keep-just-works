@@ -35,7 +35,12 @@ const expiringCron = ref(DEFAULT_EXPIRING_GIFT_CRON)
 const expiringThresholdHours = ref(DEFAULT_EXPIRING_GIFT_THRESHOLD_HOURS)
 const expiringModel = ref<1 | 2>(allocationModeToModel(DEFAULT_EXPIRING_GIFT_ALLOCATION_MODE, DEFAULT_EXPIRING_GIFT_ALLOCATION_MODE))
 const fanRows = ref<ExpiringFanRow[]>([])
-const { cronPreviewText: expiringCronPreviewText, ensureCronPreview, loadCronPreview: loadExpiringCronPreview } = useCronPreview(() => expiringCron.value)
+const {
+  cronPreview: expiringCronPreview,
+  cronPreviewText: expiringCronPreviewText,
+  ensureCronPreview,
+  loadCronPreview: loadExpiringCronPreview,
+} = useCronPreview(() => expiringCron.value)
 
 const EXPIRING_CONFIG_FALLBACK: ExpiringGiftConfig = {
   enabled: false,
@@ -207,6 +212,7 @@ export function useExpiringGiftTaskPage() {
     expiringBackpackEmptyText,
     expiringBackpackRows,
     expiringCron,
+    expiringCronPreview,
     expiringCronPreviewText,
     expiringEnabled,
     expiringFanRows: fanRows,

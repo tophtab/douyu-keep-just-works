@@ -29,7 +29,12 @@ const keepaliveEnabled = ref(false)
 const keepaliveCron = ref(DEFAULT_KEEPALIVE_CRON)
 const keepaliveModel = ref<1 | 2>(allocationModeToModel(DEFAULT_KEEPALIVE_ALLOCATION_MODE, DEFAULT_KEEPALIVE_ALLOCATION_MODE))
 const fanRows = ref<KeepaliveFanRow[]>([])
-const { cronPreviewText: keepaliveCronPreviewText, ensureCronPreview, loadCronPreview: loadKeepaliveCronPreview } = useCronPreview(() => keepaliveCron.value)
+const {
+  cronPreview: keepaliveCronPreview,
+  cronPreviewText: keepaliveCronPreviewText,
+  ensureCronPreview,
+  loadCronPreview: loadKeepaliveCronPreview,
+} = useCronPreview(() => keepaliveCron.value)
 
 const KEEPALIVE_CONFIG_FALLBACK: JobConfig = {
   enabled: true,
@@ -157,6 +162,7 @@ export function useKeepaliveTaskPage() {
     handleKeepaliveModelChange,
     handleKeepaliveToggle,
     keepaliveCron,
+    keepaliveCronPreview,
     keepaliveCronPreviewText,
     keepaliveEmptyText,
     keepaliveEnabled,

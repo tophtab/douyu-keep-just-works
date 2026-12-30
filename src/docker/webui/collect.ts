@@ -13,7 +13,12 @@ interface RawCollectConfig {
 
 const collectEnabled = ref(false)
 const collectCron = ref(DEFAULT_COLLECT_GIFT_CRON)
-const { cronPreviewText: collectCronPreviewText, ensureCronPreview, loadCronPreview: loadCollectCronPreview } = useCronPreview(() => collectCron.value)
+const {
+  cronPreview: collectCronPreview,
+  cronPreviewText: collectCronPreviewText,
+  ensureCronPreview,
+  loadCronPreview: loadCollectCronPreview,
+} = useCronPreview(() => collectCron.value)
 
 function applyRawConfig(config: RawCollectConfig | null): void {
   collectEnabled.value = isTaskEnabled(config?.collectGift)
@@ -89,6 +94,7 @@ export function useCollectTaskPage() {
 
   return {
     collectCron,
+    collectCronPreview,
     collectCronPreviewText,
     collectEnabled,
     collectTaskCard,

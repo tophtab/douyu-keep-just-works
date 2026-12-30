@@ -13,9 +13,9 @@ defineProps<{
         <div v-if="kicker" class="section-kicker">
           {{ kicker }}
         </div>
-        <h3 v-if="title" :id="titleId" class="section-title">
+        <h2 v-if="title" :id="titleId" class="section-title">
           {{ title }}
-        </h3>
+        </h2>
       </div>
       <slot name="actions" />
     </div>

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import type { CSSProperties } from 'vue'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import type { CloseFocusOptions } from '../composables/use-modal-focus-trap'
+import { useModalFocusTrap } from '../composables/use-modal-focus-trap'
 
 type Repeat = 'daily' | '0' | '1' | '2' | '3' | '4' | '5' | '6'
 
@@ -27,9 +29,16 @@ const HOUR_MAX = 23
 const MINUTE_MAX = 59
 const SECOND_MAX = 59
 
+const instanceId = useId()
+const dialogTitleId = `${instanceId}-title`
+const hourErrorId = `${instanceId}-hour-error`
+const minuteErrorId = `${instanceId}-minute-error`
+const secondErrorId = `${instanceId}-second-error`
+
 const root = ref<HTMLElement | null>(null)
 const trigger = ref<HTMLButtonElement | null>(null)
 const popover = ref<HTMLElement | null>(null)
+const repeatSelect = ref<HTMLSelectElement | null>(null)
 const popoverStyle = ref<CSSProperties>({})
 const open = ref(false)
 const repeat = ref<Repeat>('daily')
@@ -49,6 +58,19 @@ const secondValue = computed(() => parseSingleValue(secondText.value, SECOND_MAX
 const hourInvalid = computed(() => hourText.value.trim() !== '' && hourValues.value === null)
 const minuteInvalid = computed(() => minuteText.value.trim() !== '' && minuteValue.value === null)
 const secondInvalid = computed(() => secondText.value.trim() !== '' && secondValue.value === null)
+
+const hourError = computed(() => (hourInvalid.value ? '错误：时范围 0-23，多个用逗号分隔' : ''))
+const minuteError = computed(() => (minuteInvalid.value ? '错误：分范围 0-59' : ''))
+const secondError = computed(() => (secondInvalid.value ? '错误：秒范围 0-59' : ''))
+const hasValidationError = computed(() => Boolean(hourError.value || minuteError.value || secondError.value))
+
+const { prepareCloseFocus } = useModalFocusTrap({
+  container: popover,
+  initialFocus: () => repeatSelect.value,
+  isOpen: open,
+  onEscape: () => closePopover(),
+  returnFocusTo: () => trigger.value,
+})
 
 const summary = computed(() => {
   const repeatLabel = REPEAT_OPTIONS.find(option => option.value === repeat.value)?.label || '每日'
@@ -180,12 +202,22 @@ function updatePosition(): void {
   }
 }
 
-function toggle(): void {
-  open.value = !open.value
-  if (open.value) {
-    updatePosition()
-    void nextTick(updatePosition)
+function closePopover(closeOptions?: CloseFocusOptions): void {
+  if (!open.value) {
+    return
   }
+  prepareCloseFocus(closeOptions)
+  open.value = false
+}
+
+function toggle(): void {
+  if (open.value) {
+    closePopover()
+    return
+  }
+  open.value = true
+  updatePosition()
+  void nextTick(updatePosition)
 }
 
 function onDocumentPointerDown(event: PointerEvent): void {
@@ -199,27 +231,24 @@ function onDocumentPointerDown(event: PointerEvent): void {
   if (root.value?.contains(target) || popover.value?.contains(target)) {
     return
   }
-  open.value = false
-}
-
-function onKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape') {
-    open.value = false
-  }
+  closePopover({ restoreFocus: false })
 }
 
 watch(() => props.modelValue, syncFromCron, { immediate: true })
+watch([hourInvalid, minuteInvalid, secondInvalid], () => {
+  if (open.value) {
+    void nextTick(updatePosition)
+  }
+})
 
 onMounted(() => {
   document.addEventListener('pointerdown', onDocumentPointerDown)
-  document.addEventListener('keydown', onKeydown)
   window.addEventListener('resize', updatePosition)
   window.addEventListener('scroll', updatePosition, true)
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onDocumentPointerDown)
-  document.removeEventListener('keydown', onKeydown)
   window.removeEventListener('resize', updatePosition)
   window.removeEventListener('scroll', updatePosition, true)
 })
@@ -248,12 +277,28 @@ onBeforeUnmount(() => {
         ref="popover"
         class="schedule-popover"
         role="dialog"
-        aria-label="选择定时"
+        aria-modal="true"
+        :aria-labelledby="dialogTitleId"
         :style="popoverStyle"
       >
+        <div class="schedule-popover-head">
+          <span :id="dialogTitleId" class="schedule-popover-title">选择定时</span>
+          <button
+            class="schedule-close-btn"
+            type="button"
+            aria-label="关闭定时选择器"
+            title="关闭"
+            @click="closePopover()"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6 6l12 12" />
+              <path d="M18 6 6 18" />
+            </svg>
+          </button>
+        </div>
         <label class="schedule-field">
           <span class="schedule-label">重复</span>
-          <select v-model="repeat" aria-label="重复周期" @change="apply">
+          <select ref="repeatSelect" v-model="repeat" @change="apply">
             <option v-for="option in REPEAT_OPTIONS" :key="option.value" :value="option.value">
               {{ option.label }}
             </option>
@@ -267,8 +312,8 @@ onBeforeUnmount(() => {
             autocomplete="off"
             spellcheck="false"
             :class="{ 'is-invalid': hourInvalid }"
-            :aria-invalid="hourInvalid"
-            aria-label="小时，取值 0 到 23，多个值用逗号隔开"
+            :aria-invalid="hourInvalid ? 'true' : undefined"
+            :aria-describedby="hourError ? hourErrorId : undefined"
             @input="onHourInput"
             @compositionend="onHourCompositionEnd"
           >
@@ -281,8 +326,8 @@ onBeforeUnmount(() => {
             autocomplete="off"
             spellcheck="false"
             :class="{ 'is-invalid': minuteInvalid }"
-            :aria-invalid="minuteInvalid"
-            aria-label="分钟，取值 0 到 59"
+            :aria-invalid="minuteInvalid ? 'true' : undefined"
+            :aria-describedby="minuteError ? minuteErrorId : undefined"
             @input="onMinuteInput"
           >
         </label>
@@ -294,11 +339,22 @@ onBeforeUnmount(() => {
             autocomplete="off"
             spellcheck="false"
             :class="{ 'is-invalid': secondInvalid }"
-            :aria-invalid="secondInvalid"
-            aria-label="秒，取值 0 到 59"
+            :aria-invalid="secondInvalid ? 'true' : undefined"
+            :aria-describedby="secondError ? secondErrorId : undefined"
             @input="onSecondInput"
           >
         </label>
+        <div v-if="hasValidationError" class="schedule-errors" role="alert">
+          <p v-if="hourError" :id="hourErrorId" class="schedule-error-item">
+            {{ hourError }}
+          </p>
+          <p v-if="minuteError" :id="minuteErrorId" class="schedule-error-item">
+            {{ minuteError }}
+          </p>
+          <p v-if="secondError" :id="secondErrorId" class="schedule-error-item">
+            {{ secondError }}
+          </p>
+        </div>
       </div>
     </Teleport>
   </div>

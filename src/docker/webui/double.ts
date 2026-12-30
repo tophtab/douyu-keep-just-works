@@ -37,7 +37,12 @@ const doubleModel = ref<DoubleCardAllocationTaskModel>(doubleAllocationModeToMod
 let previousDoubleModel = doubleModel.value
 const doubleGiftScope = ref<DoubleCardGiftScope>(DEFAULT_DOUBLE_CARD_GIFT_SCOPE)
 const fanRows = ref<DoubleFanRow[]>([])
-const { cronPreviewText: doubleCronPreviewText, ensureCronPreview, loadCronPreview: loadDoubleCronPreview } = useCronPreview(() => doubleCron.value)
+const {
+  cronPreview: doubleCronPreview,
+  cronPreviewText: doubleCronPreviewText,
+  ensureCronPreview,
+  loadCronPreview: loadDoubleCronPreview,
+} = useCronPreview(() => doubleCron.value)
 
 const DOUBLE_CONFIG_FALLBACK: DoubleCardConfig = {
   enabled: false,
@@ -271,6 +276,7 @@ export function useDoubleTaskPage() {
   return {
     applyDoubleRatioPreset,
     doubleCron,
+    doubleCronPreview,
     doubleCronPreviewText,
     doubleEmptyText,
     doubleEnabled,

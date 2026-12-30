@@ -1,4 +1,4 @@
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { requestJson } from './request'
 import { showToast } from './toast'
 
@@ -73,11 +73,19 @@ export function useSecurityPage() {
   const currentPassword = ref('')
   const newPassword = ref('')
   const confirmPassword = ref('')
+  const submitted = ref(false)
 
   const strength = computed(() => passwordStrength(newPassword.value))
   const sourceLabel = computed(() => (info.value ? SOURCE_LABELS[info.value.source] : '—'))
   const isDefaultPassword = computed(() => info.value?.source === 'default')
   const mismatch = computed(() => Boolean(confirmPassword.value) && newPassword.value !== confirmPassword.value)
+  const currentPasswordError = computed(() => (submitted.value && !currentPassword.value ? '请输入当前密码' : ''))
+  const newPasswordError = computed(() => (submitted.value && newPassword.value.length < 6 ? '新密码至少 6 位' : ''))
+  const confirmPasswordError = computed(() => (
+    mismatch.value || (submitted.value && newPassword.value !== confirmPassword.value)
+      ? '两次输入的新密码不一致'
+      : ''
+  ))
   const canSubmit = computed(() => Boolean(
     currentPassword.value
     && newPassword.value.length >= 6
@@ -100,6 +108,12 @@ export function useSecurityPage() {
       return
     }
     if (!canSubmit.value) {
+      submitted.value = true
+      const firstInvalidId = !currentPassword.value
+        ? 'security-current'
+        : newPassword.value.length < 6
+          ? 'security-new'
+          : 'security-confirm'
       showToast(
         !currentPassword.value
           ? '请输入当前密码'
@@ -108,6 +122,8 @@ export function useSecurityPage() {
             : '两次输入的新密码不一致',
         false,
       )
+      await nextTick()
+      document.getElementById(firstInvalidId)?.focus()
       return
     }
     saving.value = true
@@ -121,6 +137,7 @@ export function useSecurityPage() {
         }),
         errorToast: '修改密码失败：',
       })
+      submitted.value = false
       currentPassword.value = ''
       newPassword.value = ''
       confirmPassword.value = ''
@@ -140,11 +157,14 @@ export function useSecurityPage() {
   return {
     canSubmit,
     confirmPassword,
+    confirmPasswordError,
     currentPassword,
+    currentPasswordError,
     info,
     isDefaultPassword,
     mismatch,
     newPassword,
+    newPasswordError,
     saving,
     sourceLabel,
     strength,

@@ -11,6 +11,7 @@ import TaskStatusCard from './TaskStatusCard.vue'
 const {
   applyDoubleRatioPreset,
   doubleCron,
+  doubleCronPreview,
   doubleCronPreviewText,
   doubleEmptyText,
   doubleEnabled,
@@ -55,6 +56,7 @@ const {
           input-id="double-cron"
           name="double-cron"
           preview-id="double-cron-preview"
+          :invalid="Boolean(doubleCronPreview.error)"
           :preview-text="doubleCronPreviewText"
           @input="loadDoubleCronPreview"
         />
@@ -94,9 +96,9 @@ const {
       <div class="status-box">
         <div class="split-inline">
           <div class="split-inline-copy">
-            <h3 class="section-title">
+            <h2 class="section-title">
               分配说明
-            </h3>
+            </h2>
             <p v-if="doubleModeHelp" id="double-mode-help" class="subtle double-help">
               {{ doubleModeHelp }}
             </p>
@@ -116,10 +118,12 @@ const {
       </div>
       <TableSection
         id="double-table-wrap"
+        label="双倍任务房间分配列表"
         :show-table="showDoubleTable"
         :empty-text="doubleEmptyText"
       >
         <AllocationTable
+          caption="双倍任务房间分配列表"
           table-class="double-table"
           input-class="double-value"
           input-name-prefix="double-value"

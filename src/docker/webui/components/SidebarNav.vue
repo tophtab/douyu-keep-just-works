@@ -47,7 +47,7 @@ const PROJECT_URL = 'https://github.com/tophtab/douyu-keep-just-works'
   >
     <div class="brand-row">
       <img class="brand-logo" src="/icon.png" alt="" aria-hidden="true">
-      <h1 class="brand-title">
+      <div class="brand-title">
         <a
           class="brand-link"
           :href="PROJECT_URL"
@@ -58,7 +58,7 @@ const PROJECT_URL = 'https://github.com/tophtab/douyu-keep-just-works'
           {{ appName }}
         </a>
         <span class="version-label">{{ versionLabel }}</span>
-      </h1>
+      </div>
     </div>
     <p class="brand-copy">
       <a
@@ -69,25 +69,27 @@ const PROJECT_URL = 'https://github.com/tophtab/douyu-keep-just-works'
       >如果项目帮到了你，请在 GitHub 点个 Star，这对我意义重大。</a>
     </p>
 
-    <div class="tab-list" role="tablist" aria-label="管理台页面" aria-orientation="vertical">
-      <button
-        v-for="tab in tabs"
-        :id="`tab-${tab.key}`"
-        :key="tab.key"
-        class="tab-btn"
-        :class="{ active: activeTab === tab.key }"
-        type="button"
-        role="tab"
-        :data-tab="tab.key"
-        :aria-selected="activeTab === tab.key ? 'true' : 'false'"
-        :aria-controls="`page-${tab.key}`"
-        :tabindex="activeTab === tab.key ? 0 : -1"
-        @click="handleSelect(tab.key)"
-        @keydown="handleTabKeydown"
-      >
-        {{ tab.label }}
-      </button>
-    </div>
+    <nav class="sidebar-nav" aria-label="页面导航">
+      <div class="tab-list" role="tablist" aria-label="管理台页面" aria-orientation="vertical">
+        <button
+          v-for="tab in tabs"
+          :id="`tab-${tab.key}`"
+          :key="tab.key"
+          class="tab-btn"
+          :class="{ active: activeTab === tab.key }"
+          type="button"
+          role="tab"
+          :data-tab="tab.key"
+          :aria-selected="activeTab === tab.key ? 'true' : 'false'"
+          :aria-controls="`page-${tab.key}`"
+          :tabindex="activeTab === tab.key ? 0 : -1"
+          @click="handleSelect(tab.key)"
+          @keydown="handleTabKeydown"
+        >
+          {{ tab.label }}
+        </button>
+      </div>
+    </nav>
 
     <div class="theme-box">
       <div class="theme-options" role="group" aria-label="主题模式">

@@ -381,7 +381,7 @@ test('AppShell, SidebarNav, and responsive.css wire inert main, dynamic mobile d
   const responsiveCssSource = fs.readFileSync(path.join(repoRoot, 'src/docker/webui/styles/responsive.css'), 'utf8')
 
   assert.match(appShellSource, /useModalFocusTrap/)
-  assert.match(appShellSource, /<main\s+class="main"\s+:inert="isMobileViewport && drawerOpen">/)
+  assert.match(appShellSource, /<main\s+id="main-content"\s+class="main"\s+tabindex="-1"\s+:inert="isMobileViewport && drawerOpen">/)
   assert.match(appShellSource, /:aria-label="drawerOpen \? '关闭导航菜单' : '打开导航菜单'"/)
   assert.match(appShellSource, /document\.getElementById\(`page-\$\{tab\}`\)/)
 

@@ -28,7 +28,12 @@ const yubaStatusLoading = ref(false)
 const yubaEnabled = ref(false)
 const yubaCron = ref(DEFAULT_YUBA_CHECK_IN_CRON)
 const yubaMode = ref<YubaCheckInMode>(DEFAULT_YUBA_CHECK_IN_MODE)
-const { cronPreviewText: yubaCronPreviewText, ensureCronPreview, loadCronPreview: loadYubaCronPreview } = useCronPreview(() => yubaCron.value)
+const {
+  cronPreview: yubaCronPreview,
+  cronPreviewText: yubaCronPreviewText,
+  ensureCronPreview,
+  loadCronPreview: loadYubaCronPreview,
+} = useCronPreview(() => yubaCron.value)
 
 function normalizeMode(mode: unknown): YubaCheckInMode {
   return mode === DEFAULT_YUBA_CHECK_IN_MODE ? mode : DEFAULT_YUBA_CHECK_IN_MODE
@@ -191,6 +196,7 @@ export function useYubaTaskPage() {
     showYubaTable,
     triggerYubaTask,
     yubaCron,
+    yubaCronPreview,
     yubaCronPreviewText,
     yubaEmptyText,
     yubaEnabled,

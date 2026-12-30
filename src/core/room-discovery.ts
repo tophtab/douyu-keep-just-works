@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { makeHeaders } from './api'
+import { mapWithConcurrency } from './async'
 
 export interface FollowedRoom {
   roomId: number
@@ -15,6 +16,7 @@ export interface WatchHistoryEntry {
 const FOLLOW_LIST_URL = 'https://www.douyu.com/wgapi/livenc/liveweb/follow/list'
 const WATCH_HISTORY_URL = 'https://www.douyu.com/japi/watchHistory/apinc/getHistoryList'
 const MAX_FOLLOW_PAGES = 20
+const FOLLOW_LIST_PAGE_CONCURRENCY = 5
 /** 超过这个时间未观看，才允许把观看历史里的房间作为上限探测候选。 */
 const PROBE_HISTORY_SECONDS = 12 * 3600
 const MAX_WATCH_AGE_SECONDS = 28 * 24 * 3600
@@ -57,41 +59,99 @@ function normalizeFollowedRoom(item: unknown): FollowedRoom | null {
   }
 }
 
+interface FollowedRoomsPage {
+  list: unknown[]
+  pageCount?: number
+}
+
+async function fetchFollowedRoomsPage(
+  headers: Record<string, string>,
+  page: number,
+): Promise<FollowedRoomsPage> {
+  const { data } = await axios.get(FOLLOW_LIST_URL, {
+    params: { sort: 0, cid1: 0, page },
+    headers,
+  })
+  const error = readBusinessError(data)
+  if (error) {
+    throw new Error(`获取关注列表失败，${error}`)
+  }
+  const payload = asRecord(asRecord(data)?.data)
+  const list = Array.isArray(payload?.list) ? payload.list : undefined
+  if (!list) {
+    throw new TypeError('获取关注列表失败，返回数据格式异常')
+  }
+  return {
+    list,
+    pageCount: toNumber(payload?.pageCount),
+  }
+}
+
+function appendFollowedRooms(list: unknown[], seen: Set<number>, rooms: FollowedRoom[]): number {
+  let added = 0
+  for (const item of list) {
+    const room = normalizeFollowedRoom(item)
+    if (!room || seen.has(room.roomId)) {
+      continue
+    }
+    seen.add(room.roomId)
+    rooms.push(room)
+    added += 1
+  }
+  return added
+}
+
 /** 完整关注列表，按页翻到 pageCount 或无新增房间为止。 */
 export async function getFollowedRooms(cookie: string): Promise<FollowedRoom[]> {
   const rooms: FollowedRoom[] = []
   const seen = new Set<number>()
+  const headers = makeHeaders(cookie, { referer: 'https://www.douyu.com/directory/myFollow' })
 
-  for (let page = 1; page <= MAX_FOLLOW_PAGES; page += 1) {
-    const { data } = await axios.get(FOLLOW_LIST_URL, {
-      params: { sort: 0, cid1: 0, page },
-      headers: makeHeaders(cookie, { referer: 'https://www.douyu.com/directory/myFollow' }),
-    })
-    const error = readBusinessError(data)
-    if (error) {
-      throw new Error(`获取关注列表失败，${error}`)
-    }
-    const payload = asRecord(asRecord(data)?.data)
-    const list = Array.isArray(payload?.list) ? payload.list : undefined
-    if (!list) {
-      throw new TypeError('获取关注列表失败，返回数据格式异常')
+  const firstPage = await fetchFollowedRoomsPage(headers, 1)
+  const addedFirst = appendFollowedRooms(firstPage.list, seen, rooms)
+  if (addedFirst === 0 || firstPage.list.length === 0) {
+    return rooms
+  }
+
+  if (firstPage.pageCount !== undefined) {
+    const targetPages = Math.min(Math.floor(firstPage.pageCount), MAX_FOLLOW_PAGES)
+    if (targetPages <= 1) {
+      return rooms
     }
 
-    let added = 0
-    for (const item of list) {
-      const room = normalizeFollowedRoom(item)
-      if (!room || seen.has(room.roomId)) {
-        continue
+    const remainingPages = Array.from({ length: targetPages - 1 }, (_, index) => index + 2)
+    const results = await mapWithConcurrency(
+      remainingPages,
+      FOLLOW_LIST_PAGE_CONCURRENCY,
+      async (page): Promise<{ ok: true; data: FollowedRoomsPage } | { ok: false; error: unknown }> => {
+        try {
+          return { ok: true, data: await fetchFollowedRoomsPage(headers, page) }
+        } catch (error) {
+          return { ok: false, error }
+        }
+      },
+    )
+
+    for (const result of results) {
+      if (!result.ok) {
+        throw result.error
       }
-      seen.add(room.roomId)
-      rooms.push(room)
-      added += 1
+      const added = appendFollowedRooms(result.data.list, seen, rooms)
+      if (added === 0 || result.data.list.length === 0) {
+        break
+      }
     }
-    if (added === 0 || list.length === 0) {
+
+    return rooms
+  }
+
+  for (let page = 2; page <= MAX_FOLLOW_PAGES; page += 1) {
+    const pageData = await fetchFollowedRoomsPage(headers, page)
+    const added = appendFollowedRooms(pageData.list, seen, rooms)
+    if (added === 0 || pageData.list.length === 0) {
       break
     }
-    const pageCount = toNumber(payload?.pageCount)
-    if (pageCount !== undefined && page >= Math.min(pageCount, MAX_FOLLOW_PAGES)) {
+    if (pageData.pageCount !== undefined && page >= Math.min(pageData.pageCount, MAX_FOLLOW_PAGES)) {
       break
     }
   }

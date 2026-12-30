@@ -34,8 +34,34 @@ const MAX_PASSWORD_LENGTH = 128
 const SCRYPT_KEY_LENGTH = 64
 const DEFAULT_PASSWORD = 'password'
 
-function derive(password: string, salt: string): string {
-  return crypto.scryptSync(password, salt, SCRYPT_KEY_LENGTH).toString('hex')
+function derive(password: string, salt: string): Promise<string> {
+  const { promise, resolve, reject } = Promise.withResolvers<string>()
+  crypto.scrypt(password, salt, SCRYPT_KEY_LENGTH, (error, derivedKey) => {
+    if (error) {
+      reject(error)
+      return
+    }
+    resolve(derivedKey.toString('hex'))
+  })
+  return promise
+}
+
+async function writeAtomicFile(filePath: string, payload: string): Promise<void> {
+  const dir = path.dirname(filePath)
+  await fs.promises.mkdir(dir, { recursive: true })
+  const tmp = `${filePath}.${crypto.randomUUID()}.tmp`
+  try {
+    await fs.promises.writeFile(tmp, payload, { encoding: 'utf-8', mode: 0o600 })
+    await fs.promises.rename(tmp, filePath)
+  } catch (error) {
+    await fs.promises.rm(tmp, { force: true }).catch(() => {})
+    throw error
+  }
+  try {
+    await fs.promises.chmod(filePath, 0o600)
+  } catch {
+    // 某些挂载点不支持 chmod，忽略
+  }
 }
 
 function safeEqual(a: string, b: string): boolean {
@@ -51,11 +77,14 @@ function safeEqual(a: string, b: string): boolean {
 
 export class WebPasswordStore {
   private file: PasswordFile | null = null
+  private loadError: string | null = null
   // 提示单独存文件：与「是否改过密码」解耦，未改过密码时也能设置提示
   private hintValue = ''
   private hintPath = ''
   // 环境变量为空或未设置时回落到内置默认密码
   private readonly initialPassword: string
+  private hintWriteQueue: Promise<void> = Promise.resolve()
+  private fileWriteQueue: Promise<void> = Promise.resolve()
 
   constructor(private readonly options: { filePath: string, initialPassword?: string }) {
     this.initialPassword = options.initialPassword || DEFAULT_PASSWORD
@@ -64,13 +93,25 @@ export class WebPasswordStore {
     this.loadHint()
   }
 
+  private enqueueHintWrite<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.hintWriteQueue.then(task, task)
+    this.hintWriteQueue = run.then(() => undefined, () => undefined)
+    return run
+  }
+
+  private enqueueFileWrite<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.fileWriteQueue.then(task, task)
+    this.fileWriteQueue = run.then(() => undefined, () => undefined)
+    return run
+  }
+
   private loadHint(): void {
     try {
       if (!fs.existsSync(this.hintPath)) {
         // 兼容：早期把 hint 存在 auth.json 里，读到就迁移出来
         if (this.file?.hint) {
           this.hintValue = this.file.hint
-          this.writeHint(this.hintValue)
+          this.writeHintSync(this.hintValue)
         }
         return
       }
@@ -81,7 +122,7 @@ export class WebPasswordStore {
     }
   }
 
-  private writeHint(hint: string): void {
+  private writeHintSync(hint: string): void {
     const dir = path.dirname(this.hintPath)
     fs.mkdirSync(dir, { recursive: true })
     const tmp = `${this.hintPath}.tmp`
@@ -95,37 +136,71 @@ export class WebPasswordStore {
     }
   }
 
+  private async writeHint(hint: string): Promise<void> {
+    const payload = JSON.stringify({ hint, updatedAt: new Date().toISOString() }, null, 2)
+    await writeAtomicFile(this.hintPath, payload)
+  }
+
+  private recordLoadFailure(reason: string): void {
+    this.file = null
+    this.loadError = reason
+    console.error(`[auth] 加载密码文件失败（${this.options.filePath}）：${reason}。已拒绝所有登录，请修复或删除损坏的 config/auth.json 后重启服务。`)
+  }
+
   private loadFromDisk(): void {
+    this.file = null
+    this.loadError = null
+    let raw: string
     try {
-      if (!fs.existsSync(this.options.filePath)) {
-        this.file = null
+      raw = fs.readFileSync(this.options.filePath, 'utf-8')
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
         return
       }
-      const raw = fs.readFileSync(this.options.filePath, 'utf-8')
-      const parsed = JSON.parse(raw) as Partial<PasswordFile>
-      if (parsed.algo !== 'scrypt' || typeof parsed.salt !== 'string' || typeof parsed.hash !== 'string') {
-        this.file = null
-        return
-      }
-      this.file = {
-        version: parsed.version ?? 1,
-        algo: 'scrypt',
-        salt: parsed.salt,
-        hash: parsed.hash,
-        updatedAt: parsed.updatedAt || '',
-        hint: typeof parsed.hint === 'string' ? parsed.hint.slice(0, MAX_HINT_LENGTH) : undefined,
-      }
-    } catch {
-      // 文件损坏时回退到内置默认密码，不让整个服务起不来
-      this.file = null
+      this.recordLoadFailure(error instanceof Error ? error.message : String(error))
+      return
+    }
+
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(raw)
+    } catch (error: unknown) {
+      this.recordLoadFailure(`JSON 解析失败：${error instanceof Error ? error.message : String(error)}`)
+      return
+    }
+
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      this.recordLoadFailure('密码文件格式无效（应为 JSON 对象）')
+      return
+    }
+
+    const record = parsed as Partial<PasswordFile>
+    if (
+      record.algo !== 'scrypt'
+      || typeof record.salt !== 'string'
+      || !record.salt
+      || typeof record.hash !== 'string'
+      || !record.hash
+    ) {
+      this.recordLoadFailure('密码文件字段缺失或校验失败')
+      return
+    }
+
+    this.file = {
+      version: typeof record.version === 'number' ? record.version : 1,
+      algo: 'scrypt',
+      salt: record.salt,
+      hash: record.hash,
+      updatedAt: typeof record.updatedAt === 'string' ? record.updatedAt : '',
+      hint: typeof record.hint === 'string' ? record.hint.slice(0, MAX_HINT_LENGTH) : undefined,
     }
   }
 
   info(): PasswordInfo {
-    if (this.file) {
+    if (this.file || this.loadError) {
       return {
         source: 'file',
-        updatedAt: this.file.updatedAt || undefined,
+        updatedAt: this.file?.updatedAt || undefined,
         hint: this.hintValue || undefined,
       }
     }
@@ -135,12 +210,16 @@ export class WebPasswordStore {
     }
   }
 
-  verify(password: string): boolean {
+  async verify(password: string): Promise<boolean> {
+    if (this.loadError) {
+      return false
+    }
     if (!password) {
       return false
     }
-    if (this.file) {
-      return safeEqual(derive(password, this.file.salt), this.file.hash)
+    const currentFile = this.file
+    if (currentFile) {
+      return safeEqual(await derive(password, currentFile.salt), currentFile.hash)
     }
     return safeEqual(password, this.initialPassword)
   }
@@ -151,59 +230,60 @@ export class WebPasswordStore {
   }
 
   /** 设置/清除密码提示；传空串即清除。不依赖是否改过密码 */
-  setHint(hint: string): { ok: boolean, error?: string, hint?: string } {
+  setHint(hint: string): Promise<{ ok: boolean, error?: string, hint?: string }> {
     const trimmed = hint.trim().slice(0, MAX_HINT_LENGTH)
-    try {
-      this.writeHint(trimmed)
-      this.hintValue = trimmed
-      return { ok: true, hint: trimmed }
-    } catch (error: unknown) {
-      return { ok: false, error: `保存提示失败：${error instanceof Error ? error.message : String(error)}` }
-    }
+    return this.enqueueHintWrite(async () => {
+      try {
+        await this.writeHint(trimmed)
+        this.hintValue = trimmed
+        return { ok: true, hint: trimmed }
+      } catch (error: unknown) {
+        return { ok: false, error: `保存提示失败：${error instanceof Error ? error.message : String(error)}` }
+      }
+    })
   }
 
-  change(currentPassword: string, nextPassword: string): { ok: boolean, error?: string } {
-    if (!this.verify(currentPassword)) {
-      return { ok: false, error: '当前密码不正确' }
-    }
-    if (nextPassword.length < MIN_PASSWORD_LENGTH) {
-      return { ok: false, error: `新密码至少 ${MIN_PASSWORD_LENGTH} 位` }
-    }
-    if (nextPassword.length > MAX_PASSWORD_LENGTH) {
-      return { ok: false, error: `新密码不能超过 ${MAX_PASSWORD_LENGTH} 位` }
-    }
-    if (nextPassword === currentPassword) {
-      return { ok: false, error: '新密码不能与当前密码相同' }
-    }
+  change(currentPassword: string, nextPassword: string): Promise<{ ok: boolean, error?: string }> {
+    return this.enqueueFileWrite(async () => {
+      if (this.loadError) {
+        return {
+          ok: false,
+          error: `密码文件（${this.options.filePath}）加载失败，已拒绝修改密码。请修复或删除损坏的 config/auth.json 后重启服务。`,
+        }
+      }
+      if (!(await this.verify(currentPassword))) {
+        return { ok: false, error: '当前密码不正确' }
+      }
+      if (nextPassword.length < MIN_PASSWORD_LENGTH) {
+        return { ok: false, error: `新密码至少 ${MIN_PASSWORD_LENGTH} 位` }
+      }
+      if (nextPassword.length > MAX_PASSWORD_LENGTH) {
+        return { ok: false, error: `新密码不能超过 ${MAX_PASSWORD_LENGTH} 位` }
+      }
+      if (nextPassword === currentPassword) {
+        return { ok: false, error: '新密码不能与当前密码相同' }
+      }
 
-    const salt = crypto.randomBytes(16).toString('hex')
-    const next: PasswordFile = {
-      version: 1,
-      algo: 'scrypt',
-      salt,
-      hash: derive(nextPassword, salt),
-      updatedAt: new Date().toISOString(),
-    }
+      const salt = crypto.randomBytes(16).toString('hex')
+      const next: PasswordFile = {
+        version: 1,
+        algo: 'scrypt',
+        salt,
+        hash: await derive(nextPassword, salt),
+        updatedAt: new Date().toISOString(),
+      }
 
-    try {
-      this.writeFile(next)
-      this.file = next
-      return { ok: true }
-    } catch (error: unknown) {
-      return { ok: false, error: `保存密码失败：${error instanceof Error ? error.message : String(error)}` }
-    }
+      try {
+        await this.writeFile(next)
+        this.file = next
+        return { ok: true }
+      } catch (error: unknown) {
+        return { ok: false, error: `保存密码失败：${error instanceof Error ? error.message : String(error)}` }
+      }
+    })
   }
 
-  private writeFile(payload: PasswordFile): void {
-    const dir = path.dirname(this.options.filePath)
-    fs.mkdirSync(dir, { recursive: true })
-    const tmp = `${this.options.filePath}.tmp`
-    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), { encoding: 'utf-8', mode: 0o600 })
-    fs.renameSync(tmp, this.options.filePath)
-    try {
-      fs.chmodSync(this.options.filePath, 0o600)
-    } catch {
-      // 某些挂载点不支持 chmod，忽略
-    }
+  private async writeFile(payload: PasswordFile): Promise<void> {
+    await writeAtomicFile(this.options.filePath, JSON.stringify(payload, null, 2))
   }
 }

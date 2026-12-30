@@ -24,11 +24,16 @@ export interface CredentialSnapshotRecoveryResult {
   reason: string
 }
 
+export interface CookieRecoverySnapshot {
+  main: string
+  yuba: string
+}
+
 export interface CredentialSnapshotRecoveryDeps {
   getCurrentMainCookie(): string
   getCurrentYubaCookie(): string
   getManualPassportCookie(): string
-  persistManualCookieSnapshot(mainCookie: string, yubaCookie: string): DockerConfig
+  persistManualCookieSnapshot(mainCookie: string, yubaCookie: string): DockerConfig | Promise<DockerConfig>
   validateMainCookie: CookieSnapshotValidator
   log: CookieRecoveryLogger
   recoverYubaCookie?: boolean
@@ -36,6 +41,7 @@ export interface CredentialSnapshotRecoveryDeps {
 
 export interface DockerRuntimeCookieRecoveryDeps {
   hasLocalPassportCookie: () => boolean
+  getCurrentCookies?: () => CookieRecoverySnapshot
   recoverCredentialSnapshot: (options: {
     validateMainCookie: CookieSnapshotValidator
     log: CookieRecoveryLogger
@@ -59,38 +65,97 @@ function shouldRecoverYubaCookie(message: string, context: string): boolean {
 }
 
 export class DockerRuntimeCookieRecoveryService {
+  private activeRecovery: {
+    recoverYubaCookie: boolean
+    promise: Promise<boolean>
+  } | null = null
+
   constructor(private readonly deps: DockerRuntimeCookieRecoveryDeps) {}
 
-  async refreshCookieSourceAfterFailure(error: unknown, context: string): Promise<boolean> {
+  async refreshCookieSourceAfterFailure(
+    error: unknown,
+    context: string,
+    failedCookies?: CookieRecoverySnapshot,
+  ): Promise<boolean> {
     const message = errorMessage(error)
     if (!isCookieCredentialMessage(message) || !this.deps.hasLocalPassportCookie()) {
       return false
     }
 
+    const recoverYubaCookie = shouldRecoverYubaCookie(message, context)
+
+    while (true) {
+      if (this.hasScopedCookieChanged(recoverYubaCookie, failedCookies)) {
+        return true
+      }
+
+      if (this.activeRecovery) {
+        const active = this.activeRecovery
+        if (!recoverYubaCookie || active.recoverYubaCookie) {
+          return await active.promise
+        }
+
+        const mainRecovered = await active.promise
+        if (!mainRecovered) {
+          return false
+        }
+        continue
+      }
+
+      const promise = this.executeRecovery(context, recoverYubaCookie).finally(() => {
+        if (this.activeRecovery?.promise === promise) {
+          this.activeRecovery = null
+        }
+      })
+      this.activeRecovery = {
+        recoverYubaCookie,
+        promise,
+      }
+      return await promise
+    }
+  }
+
+  async runWithCookieSourceRetry<T>(context: string, run: () => Promise<T>): Promise<T> {
+    const failedCookies = this.deps.getCurrentCookies?.()
+    try {
+      return await run()
+    } catch (error: unknown) {
+      const refreshed = await this.refreshCookieSourceAfterFailure(error, context, failedCookies)
+      if (!refreshed) {
+        throw error
+      }
+      return await run()
+    }
+  }
+
+  private hasScopedCookieChanged(recoverYubaCookie: boolean, failedCookies?: CookieRecoverySnapshot): boolean {
+    if (!failedCookies || !this.deps.getCurrentCookies) {
+      return false
+    }
+
+    const currentCookies = this.deps.getCurrentCookies()
+    if (recoverYubaCookie) {
+      const currentYuba = currentCookies.yuba.trim()
+      return Boolean(currentYuba) && currentYuba !== failedCookies.yuba.trim()
+    }
+
+    const currentMain = currentCookies.main.trim()
+    return Boolean(currentMain) && currentMain !== failedCookies.main.trim()
+  }
+
+  private async executeRecovery(context: string, recoverYubaCookie: boolean): Promise<boolean> {
     try {
       this.deps.logSystem(`${context}检测到登录凭证可能失效，正在尝试恢复后重试`)
       const result = await this.deps.recoverCredentialSnapshot({
         validateMainCookie: this.deps.validateMainCookie,
         log: this.deps.logSystem,
-        recoverYubaCookie: shouldRecoverYubaCookie(message, context),
+        recoverYubaCookie,
       })
       this.deps.logSystem(result.reason)
       return result.recovered
     } catch (syncError: unknown) {
       this.deps.logSystem(`登录凭证恢复失败: ${errorMessage(syncError)}`)
       return false
-    }
-  }
-
-  async runWithCookieSourceRetry<T>(context: string, run: () => Promise<T>): Promise<T> {
-    try {
-      return await run()
-    } catch (error: unknown) {
-      const refreshed = await this.refreshCookieSourceAfterFailure(error, context)
-      if (!refreshed) {
-        throw error
-      }
-      return await run()
     }
   }
 }
@@ -286,7 +351,7 @@ async function completeYubaRecoveryStage(
       }
     }
     const currentYubaCookie = deps.getCurrentYubaCookie() || mainCookie
-    deps.persistManualCookieSnapshot(mainCookie, currentYubaCookie)
+    await deps.persistManualCookieSnapshot(mainCookie, currentYubaCookie)
     return {
       recovered: true,
       refreshedBy,
@@ -304,7 +369,7 @@ async function completeYubaRecoveryStage(
     }
   }
 
-  deps.persistManualCookieSnapshot(mainCookie, yubaRecovery.yubaCookie)
+  await deps.persistManualCookieSnapshot(mainCookie, yubaRecovery.yubaCookie)
   return {
     recovered: true,
     refreshedBy,
@@ -314,13 +379,13 @@ async function completeYubaRecoveryStage(
   }
 }
 
-function completeMainRecoveryStage(
+async function completeMainRecoveryStage(
   deps: CredentialSnapshotRecoveryDeps,
   mainCookie: string,
   refreshedBy: CredentialSnapshotRecoveryResult['refreshedBy'],
-): CredentialSnapshotRecoveryResult {
+): Promise<CredentialSnapshotRecoveryResult> {
   const currentYubaCookie = deps.getCurrentYubaCookie() || mainCookie
-  deps.persistManualCookieSnapshot(mainCookie, currentYubaCookie)
+  await deps.persistManualCookieSnapshot(mainCookie, currentYubaCookie)
   return {
     recovered: true,
     refreshedBy,
@@ -353,5 +418,5 @@ export async function recoverCredentialSnapshot(deps: CredentialSnapshotRecovery
     return await completeYubaRecoveryStage(deps, mainCookie, refreshedBy, passportMaterial)
   }
 
-  return completeMainRecoveryStage(deps, mainCookie, refreshedBy)
+  return await completeMainRecoveryStage(deps, mainCookie, refreshedBy)
 }

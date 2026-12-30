@@ -2,6 +2,7 @@ import { executeCollectGiftJob, executeDoubleCardJob, executeExpiringGiftJob, ex
 import type { DockerConfig, DoubleCardConfig, ExpiringGiftConfig, JobConfig, YubaCheckInConfig } from '../core/types'
 import type { StatusCacheScope } from './runtime-cache'
 import { MAIN_DOUYU_URL, YUBA_DOUYU_URL } from './runtime-constants'
+import type { CookieRecoverySnapshot } from './runtime-cookie-recovery'
 import { getTaskLabel, getTaskNotConfiguredMessage, createTaskRecord, getTriggerableTaskConfig } from './task-metadata'
 import type { TaskType } from './task-metadata'
 import { recordTaskRun, sendTaskRunCard } from './runtime-notify'
@@ -22,7 +23,11 @@ type TaskLockRunner = (
 export interface RuntimeTaskRunnerDeps {
   taskLoggers: TaskLoggerMap
   resolveCookieForUrl: (targetUrl: string) => string
-  refreshCookieSourceAfterFailure: (error: unknown, context: string) => Promise<boolean>
+  refreshCookieSourceAfterFailure: (
+    error: unknown,
+    context: string,
+    failedCookies?: CookieRecoverySnapshot,
+  ) => Promise<boolean>
   runAndInvalidateStatusCache: (scope: StatusCacheScope, runTask: () => Promise<void>) => Promise<void>
   runTaskWithLock: TaskLockRunner
 }
@@ -138,11 +143,28 @@ export async function runRuntimeTask(
   }
 }
 
+function captureTaskCookies(resolveCookieForUrl: (targetUrl: string) => string): CookieRecoverySnapshot {
+  let main = ''
+  let yuba = ''
+  try {
+    main = resolveCookieForUrl(MAIN_DOUYU_URL)
+  } catch {
+    main = ''
+  }
+  try {
+    yuba = resolveCookieForUrl(YUBA_DOUYU_URL)
+  } catch {
+    yuba = ''
+  }
+  return { main, yuba }
+}
+
 async function executeRuntimeTask(type: TaskType, config: DockerConfig[TaskType], deps: RuntimeTaskRunnerDeps): Promise<void> {
+  const failedCookies = captureTaskCookies(deps.resolveCookieForUrl)
   try {
     await runtimeTaskRunners[type](config, deps)
   } catch (error: unknown) {
-    const refreshed = await deps.refreshCookieSourceAfterFailure(error, getTaskLabel(type))
+    const refreshed = await deps.refreshCookieSourceAfterFailure(error, getTaskLabel(type), failedCookies)
     if (!refreshed) {
       throw error
     }

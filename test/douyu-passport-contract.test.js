@@ -745,3 +745,301 @@ test('passport QR login session persists passport and main before retryable Yuba
     harness.cleanup()
   }
 })
+
+test('DockerRuntimeCookieRecoveryService coalesces five concurrent failing requests into one recovery, persistence, and cache invalidation', async () => {
+  let safeAuthCalls = 0
+  let recoverCalls = 0
+  let clearFansListCalls = 0
+  let invalidateCacheCalls = 0
+  const oldMain = 'dy_did=did-redacted; acf_uid=uid-old; acf_auth=auth-old; acf_stk=stk-old; acf_ltkid=ltk-old; acf_username=user-old; acf_biz=biz-old; acf_ct=ct-old'
+  const initialConfig = createDockerConfig({
+    loginCookies: {
+      passport: 'dy_did=did-redacted; LTP0=manual-ltp0-redacted',
+      main: oldMain,
+      yuba: 'acf_yb_auth=old-yuba; acf_yb_uid=old-uid; acf_yb_t=old-t',
+    },
+  })
+
+  const { DockerCookieSourceManager } = loadTypeScriptModule('src/docker/runtime-cookie-source.ts', {
+    '../core/douyu-passport': {
+      refreshDouyuMainCookiesWithSafeAuth: async () => {
+        safeAuthCalls += 1
+        await new Promise(resolve => setTimeout(resolve, 30))
+        return {
+          refreshedCookie: REFRESHED_MAIN_COOKIE,
+          returnedKeys: ['acf_auth', 'acf_uid'],
+        }
+      },
+    },
+  })
+  const { DockerRuntimeCookieRecoveryService } = loadTypeScriptModule('src/docker/runtime-cookie-recovery.ts')
+
+  const harness = createCookieSourceManagerHarness(DockerCookieSourceManager, initialConfig, {
+    prefix: 'douyu-single-flight-',
+    clearFansListCache: () => {
+      clearFansListCalls += 1
+    },
+    invalidateCache: () => {
+      invalidateCacheCalls += 1
+    },
+  })
+
+  try {
+    const recoveryService = new DockerRuntimeCookieRecoveryService({
+      hasLocalPassportCookie: () => harness.manager.hasLocalPassportCookie(),
+      getCurrentCookies: () => ({
+        main: harness.getConfig().loginCookies.main,
+        yuba: harness.getConfig().loginCookies.yuba,
+      }),
+      recoverCredentialSnapshot: async (options) => {
+        recoverCalls += 1
+        return await harness.manager.recoverCredentialSnapshot(options)
+      },
+      validateMainCookie: async (mainCookie) => {
+        if (mainCookie.includes('uid-old')) {
+          throw new Error('请检查主站 Cookie')
+        }
+      },
+      logSystem: () => {},
+    })
+
+    const results = await Promise.all(Array.from({ length: 5 }, (_, index) => {
+      return recoveryService.runWithCookieSourceRetry(`请求-${index}`, async () => {
+        const currentMain = harness.getConfig().loginCookies.main
+        if (currentMain.includes('uid-old')) {
+          throw new Error('请检查主站 Cookie')
+        }
+        return `ok-${index}`
+      })
+    }))
+
+    assert.deepEqual(results, ['ok-0', 'ok-1', 'ok-2', 'ok-3', 'ok-4'])
+    assert.equal(recoverCalls, 1)
+    assert.equal(safeAuthCalls, 1)
+    assert.equal(clearFansListCalls, 1)
+    assert.equal(invalidateCacheCalls, 1)
+    assert.equal(harness.getConfig().loginCookies.main, REFRESHED_MAIN_COOKIE)
+    const persistedJson = JSON.parse(fs.readFileSync(harness.configPath, 'utf-8'))
+    assert.equal(persistedJson.loginCookies.main, REFRESHED_MAIN_COOKIE)
+  } finally {
+    harness.cleanup()
+  }
+})
+
+test('DockerRuntimeCookieRecoveryService upgrades Yuba callers waiting on an in-flight main-only recovery without repeating safeAuth', async () => {
+  let safeAuthCalls = 0
+  let yubaSsoCalls = 0
+  let recoverCalls = 0
+  const oldMain = 'dy_did=did-redacted; acf_uid=uid-old; acf_auth=auth-old; acf_stk=stk-old; acf_ltkid=ltk-old; acf_username=user-old; acf_biz=biz-old; acf_ct=ct-old'
+  const oldYuba = 'acf_yb_auth=old-yuba; acf_yb_uid=old-uid; acf_yb_t=old-t'
+  const refreshedYuba = 'acf_yb_auth=new-yuba; acf_yb_uid=new-uid; acf_yb_t=new-t'
+  const initialConfig = createDockerConfig({
+    loginCookies: {
+      passport: 'dy_did=did-redacted; LTP0=manual-ltp0-redacted',
+      main: oldMain,
+      yuba: oldYuba,
+    },
+  })
+
+  const { DockerCookieSourceManager } = loadTypeScriptModule('src/docker/runtime-cookie-source.ts', {
+    '../core/douyu-passport': {
+      refreshDouyuMainCookiesWithSafeAuth: async () => {
+        safeAuthCalls += 1
+        await new Promise(resolve => setTimeout(resolve, 35))
+        return {
+          refreshedCookie: REFRESHED_MAIN_COOKIE,
+          returnedKeys: ['acf_auth', 'acf_uid'],
+        }
+      },
+      fetchDouyuYubaCookiesWithPassport: async () => {
+        yubaSsoCalls += 1
+        await new Promise(resolve => setTimeout(resolve, 25))
+        return {
+          yubaCookie: refreshedYuba,
+          returnedKeys: ['acf_yb_auth', 'acf_yb_uid', 'acf_yb_t'],
+        }
+      },
+    },
+  })
+  const { DockerRuntimeCookieRecoveryService } = loadTypeScriptModule('src/docker/runtime-cookie-recovery.ts')
+
+  const harness = createCookieSourceManagerHarness(DockerCookieSourceManager, initialConfig, {
+    prefix: 'douyu-scope-upgrade-',
+  })
+
+  try {
+    const recoveryService = new DockerRuntimeCookieRecoveryService({
+      hasLocalPassportCookie: () => harness.manager.hasLocalPassportCookie(),
+      getCurrentCookies: () => ({
+        main: harness.getConfig().loginCookies.main,
+        yuba: harness.getConfig().loginCookies.yuba,
+      }),
+      recoverCredentialSnapshot: async (options) => {
+        recoverCalls += 1
+        return await harness.manager.recoverCredentialSnapshot(options)
+      },
+      validateMainCookie: async (mainCookie) => {
+        if (mainCookie.includes('uid-old')) {
+          throw new Error('请检查主站 Cookie')
+        }
+      },
+      logSystem: () => {},
+    })
+
+    const mainPromise = recoveryService.refreshCookieSourceAfterFailure(
+      new Error('请检查主站 Cookie'),
+      '加载粉丝牌列表',
+      { main: oldMain, yuba: oldYuba },
+    )
+    const yubaPromise1 = recoveryService.refreshCookieSourceAfterFailure(
+      new Error('请检查鱼吧登录态'),
+      '加载鱼吧状态',
+      { main: oldMain, yuba: oldYuba },
+    )
+    const yubaPromise2 = recoveryService.refreshCookieSourceAfterFailure(
+      new Error('请检查鱼吧登录态'),
+      '鱼吧签到',
+      { main: oldMain, yuba: oldYuba },
+    )
+
+    const [mainOk, yubaOk1, yubaOk2] = await Promise.all([mainPromise, yubaPromise1, yubaPromise2])
+    assert.equal(mainOk, true)
+    assert.equal(yubaOk1, true)
+    assert.equal(yubaOk2, true)
+    assert.equal(recoverCalls, 2)
+    assert.equal(safeAuthCalls, 1)
+    assert.equal(yubaSsoCalls, 1)
+    assert.equal(harness.getConfig().loginCookies.main, REFRESHED_MAIN_COOKIE)
+    assert.equal(harness.getConfig().loginCookies.yuba, refreshedYuba)
+  } finally {
+    harness.cleanup()
+  }
+})
+
+test('DockerRuntimeCookieRecoveryService short-circuits stale failedCookies and cleans up after errors', async () => {
+  const { DockerRuntimeCookieRecoveryService } = loadTypeScriptModule('src/docker/runtime-cookie-recovery.ts')
+  let recoverCalls = 0
+  let currentCookies = { main: 'main-v2', yuba: 'yuba-v1' }
+  let behavior = 'throw'
+
+  const service = new DockerRuntimeCookieRecoveryService({
+    hasLocalPassportCookie: () => true,
+    getCurrentCookies: () => currentCookies,
+    recoverCredentialSnapshot: async () => {
+      recoverCalls += 1
+      if (behavior === 'throw') {
+        throw new Error('transient network failure')
+      }
+      if (behavior === 'fail') {
+        return { recovered: false, refreshedBy: null, reason: 'recovery failed' }
+      }
+      return { recovered: true, refreshedBy: 'safeAuth', reason: 'ok' }
+    },
+    validateMainCookie: async () => {},
+    logSystem: () => {},
+  })
+
+  // Stale main cookie already changed -> short-circuit without calling recoverCredentialSnapshot
+  const staleMain = await service.refreshCookieSourceAfterFailure(
+    new Error('请检查主站 Cookie'),
+    '加载粉丝牌列表',
+    { main: 'main-v1', yuba: 'yuba-v1' },
+  )
+  assert.equal(staleMain, true)
+  assert.equal(recoverCalls, 0)
+
+  // Yuba cookie has NOT changed yet -> must run recovery, and throwing cleans up activeRecovery
+  const yubaThrown = await service.refreshCookieSourceAfterFailure(
+    new Error('请检查鱼吧登录态'),
+    '加载鱼吧状态',
+    { main: 'main-v1', yuba: 'yuba-v1' },
+  )
+  assert.equal(yubaThrown, false)
+  assert.equal(recoverCalls, 1)
+
+  // Returned recovered: false also cleans up activeRecovery
+  behavior = 'fail'
+  const yubaFailed = await service.refreshCookieSourceAfterFailure(
+    new Error('请检查鱼吧登录态'),
+    '加载鱼吧状态',
+    { main: 'main-v2', yuba: 'yuba-v1' },
+  )
+  assert.equal(yubaFailed, false)
+  assert.equal(recoverCalls, 2)
+
+  // Subsequent retry succeeds after cleanup
+  behavior = 'succeed'
+  const yubaRecovered = await service.refreshCookieSourceAfterFailure(
+    new Error('请检查鱼吧登录态'),
+    '加载鱼吧状态',
+    { main: 'main-v2', yuba: 'yuba-v1' },
+  )
+  assert.equal(yubaRecovered, true)
+  assert.equal(recoverCalls, 3)
+
+  // Once yuba cookie changes, stale Yuba failure short-circuits immediately
+  currentCookies = { main: 'main-v2', yuba: 'yuba-v2' }
+  const staleYuba = await service.refreshCookieSourceAfterFailure(
+    new Error('请检查鱼吧登录态'),
+    '加载鱼吧状态',
+    { main: 'main-v2', yuba: 'yuba-v1' },
+  )
+  assert.equal(staleYuba, true)
+  assert.equal(recoverCalls, 3)
+})
+
+test('saveConfigToDiskAsync writes atomically without leaving temp files and persistLocalCookieSnapshot skips cache clear when unchanged', async () => {
+  const { saveConfigToDiskAsync, loadConfigFromDisk } = loadTypeScriptModule('src/docker/config-store.ts')
+  const { DockerCookieSnapshotStore } = loadTypeScriptModule('src/docker/runtime-cookie-snapshot-store.ts')
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'douyu-atomic-config-'))
+  const configPath = path.join(tempDir, 'nested', 'config.json')
+
+  try {
+    const initialConfig = createDockerConfig({
+      loginCookies: {
+        passport: 'dy_did=did-redacted; LTP0=ltp0-redacted',
+        main: 'acf_uid=u1',
+        yuba: 'acf_yb_t=y1',
+      },
+    })
+    await saveConfigToDiskAsync(configPath, initialConfig)
+    assert.deepEqual(loadConfigFromDisk(configPath), initialConfig)
+
+    let currentConfig = initialConfig
+    let clearFansListCalls = 0
+    let invalidateStatusCalls = 0
+    const store = new DockerCookieSnapshotStore({
+      getConfig: () => currentConfig,
+      setConfig: (nextConfig) => {
+        currentConfig = nextConfig
+      },
+      getConfigPath: () => configPath,
+      applyConfig: (nextConfig) => {
+        currentConfig = nextConfig
+      },
+      clearFansListCache: () => {
+        clearFansListCalls += 1
+      },
+      invalidateStatusCaches: () => {
+        invalidateStatusCalls += 1
+      },
+    })
+
+    // Unchanged cookies should neither clear caches nor write
+    await store.persistLocalCookieSnapshot('acf_uid=u1', 'acf_yb_t=y1')
+    assert.equal(clearFansListCalls, 0)
+    assert.equal(invalidateStatusCalls, 0)
+
+    // Changed cookies should persist atomically and clear caches once
+    await store.persistLocalCookieSnapshot('acf_uid=u2', 'acf_yb_t=y2')
+    assert.equal(clearFansListCalls, 1)
+    assert.equal(invalidateStatusCalls, 1)
+    assert.equal(loadConfigFromDisk(configPath).loginCookies.main, 'acf_uid=u2')
+    assert.equal(loadConfigFromDisk(configPath).loginCookies.yuba, 'acf_yb_t=y2')
+
+    const files = fs.readdirSync(path.dirname(configPath))
+    assert.deepEqual(files, ['config.json'])
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true })
+  }
+})

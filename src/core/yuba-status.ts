@@ -16,6 +16,7 @@ import type { YubaFollowedGroup, YubaGroupHead, YubaGroupStatus } from './types'
 import type { YubaBody } from './yuba-common'
 
 const FOLLOWED_GROUP_PAGE_LIMIT = 50
+const FOLLOWED_YUBA_PAGE_CONCURRENCY = 5
 
 const YUBA_GROUP_HEAD_STATUS_FIELDS: Array<{ label: string; names: string[] }> = [
   { label: 'groupName', names: ['group_name', 'groupName'] },
@@ -82,61 +83,101 @@ export async function getFollowedYubaGroups(cookie: string): Promise<YubaFollowe
   return groups
 }
 
+interface YubaDyTokenFollowPage {
+  list: unknown[]
+  totalPages: number
+}
+
+async function fetchYubaDyTokenFollowPage(
+  headers: Record<string, string>,
+  page: number,
+  fallbackTotalPages: number,
+): Promise<YubaDyTokenFollowPage> {
+  const { data } = await axios.get(`${YUBA_HOST}/wbapi/web/group/myFollow`, {
+    headers,
+    params: {
+      page,
+      limit: 30,
+    },
+  })
+  const body = parseYubaBody(data, '获取关注鱼吧列表失败，返回数据格式异常')
+  const statusCode = readNumber(body.status_code)
+  if (statusCode !== 200) {
+    throw new Error(getYubaErrorMessage(body, '获取关注鱼吧列表失败'))
+  }
+
+  const payload = typeof body.data === 'object' && body.data !== null
+    ? body.data as YubaBody
+    : {}
+  const list = Array.isArray(payload.list) ? payload.list : []
+  const totalPages = Math.max(1, Math.floor(readNumber(payload.count_page ?? payload.countPage, fallbackTotalPages)))
+  return { list, totalPages }
+}
+
+function appendYubaDyTokenGroups(
+  list: unknown[],
+  seen: Set<number>,
+  groups: YubaFollowedGroup[],
+  requireStatusFields?: boolean,
+): void {
+  for (const item of list) {
+    if (typeof item !== 'object' || item === null) {
+      continue
+    }
+
+    const itemPayload = item as YubaBody
+    if (requireStatusFields) {
+      assertYubaPayloadFields(itemPayload, YUBA_FOLLOWED_GROUP_STATUS_FIELDS, 'dy-token 鱼吧列表缺少当前列表字段')
+    }
+
+    const groupId = readNumber(itemPayload.group_id ?? itemPayload.id)
+    if (!groupId || seen.has(groupId)) {
+      continue
+    }
+
+    seen.add(groupId)
+    groups.push({
+      groupId,
+      name: readString(itemPayload.group_name ?? itemPayload.name, String(groupId)),
+      unreadFeedNum: readNumber(itemPayload.unread ?? itemPayload.unread_feed_num ?? itemPayload.unreadFeedNum),
+    })
+  }
+}
+
 export async function getFollowedYubaGroupsWithDyToken(yubaCookie: string, mainCookie: string, options: {
   requireStatusFields?: boolean
 } = {}): Promise<YubaFollowedGroup[]> {
   const groups: YubaFollowedGroup[] = []
   const seen = new Set<number>()
-  let page = 1
-  let totalPages = 1
+  const headers = makeYubaDyTokenHeaders(yubaCookie, mainCookie, `${YUBA_HOST}/mygroups`)
 
-  while (page <= totalPages) {
-    const { data } = await axios.get(`${YUBA_HOST}/wbapi/web/group/myFollow`, {
-      headers: makeYubaDyTokenHeaders(yubaCookie, mainCookie, `${YUBA_HOST}/mygroups`),
-      params: {
-        page,
-        limit: 30,
-      },
-    })
-    const body = parseYubaBody(data, '获取关注鱼吧列表失败，返回数据格式异常')
-    const statusCode = readNumber(body.status_code)
-    if (statusCode !== 200) {
-      throw new Error(getYubaErrorMessage(body, '获取关注鱼吧列表失败'))
+  const firstPage = await fetchYubaDyTokenFollowPage(headers, 1, 1)
+  appendYubaDyTokenGroups(firstPage.list, seen, groups, options.requireStatusFields)
+  if (firstPage.list.length === 0 || firstPage.totalPages <= 1) {
+    return groups
+  }
+
+  const remainingPages = Array.from({ length: firstPage.totalPages - 1 }, (_, index) => index + 2)
+  const results = await mapWithConcurrency(
+    remainingPages,
+    FOLLOWED_YUBA_PAGE_CONCURRENCY,
+    async (page): Promise<{ ok: true; data: YubaDyTokenFollowPage } | { ok: false; error: unknown }> => {
+      try {
+        return { ok: true, data: await fetchYubaDyTokenFollowPage(headers, page, firstPage.totalPages) }
+      } catch (error) {
+        return { ok: false, error }
+      }
+    },
+  )
+
+  for (const result of results) {
+    if (!result.ok) {
+      throw result.error
     }
-
-    const payload = typeof body.data === 'object' && body.data !== null
-      ? body.data as YubaBody
-      : {}
-    const list = Array.isArray(payload.list) ? payload.list : []
-
-    for (const item of list) {
-      if (typeof item !== 'object' || item === null) {
-        continue
-      }
-
-      const payload = item as YubaBody
-      if (options.requireStatusFields) {
-        assertYubaPayloadFields(payload, YUBA_FOLLOWED_GROUP_STATUS_FIELDS, 'dy-token 鱼吧列表缺少当前列表字段')
-      }
-
-      const groupId = readNumber(payload.group_id ?? payload.id)
-      if (!groupId || seen.has(groupId)) {
-        continue
-      }
-
-      seen.add(groupId)
-      groups.push({
-        groupId,
-        name: readString(payload.group_name ?? payload.name, String(groupId)),
-        unreadFeedNum: readNumber(payload.unread ?? payload.unread_feed_num ?? payload.unreadFeedNum),
-      })
-    }
-
-    totalPages = Math.max(1, readNumber(payload.count_page ?? payload.countPage, totalPages))
-    if (list.length === 0) {
+    appendYubaDyTokenGroups(result.data.list, seen, groups, options.requireStatusFields)
+    if (result.data.list.length === 0) {
       break
     }
-    page += 1
   }
 
   return groups

@@ -101,7 +101,7 @@ test('selectProbeCandidates shuffles each candidate group independently', () => 
   assert.deepEqual(candidateGroups({ followed: [], history: [] }), { history: [], followed: [] })
 })
 
-test('getFollowedRooms pages until pageCount and stops on a page without new rooms', async () => {
+test('getFollowedRooms pages until pageCount and stops merging on a page without new rooms', async () => {
   const pages = {
     1: { pageCount: 5, list: [{ room_id: 100, show_status: '1', room_name: 'a' }, { room_id: 200, show_status: 2, nickname: 'b' }] },
     2: { pageCount: 5, list: [{ room_id: 100, show_status: 1, room_name: 'a' }, { room_id: 300, show_status: '1', room_name: 'c' }] },
@@ -120,8 +120,70 @@ test('getFollowedRooms pages until pageCount and stops on a page without new roo
     { roomId: 200, name: 'b', showStatus: 2 },
     { roomId: 300, name: 'c', showStatus: 1 },
   ])
-  assert.deepEqual(requested.map(item => item.page), [1, 2, 3])
+  assert.equal(requested[0].page, 1)
+  assert.deepEqual(requested.map(item => item.page).sort((a, b) => a - b), [1, 2, 3, 4, 5])
   assert.ok(requested.every(item => item.url === 'https://www.douyu.com/wgapi/livenc/liveweb/follow/list'))
+})
+
+test('getFollowedRooms fetches remaining pages concurrently with limit 5 and preserves ascending order', async () => {
+  const totalPages = 10
+  let inFlight = 0
+  let maxInFlight = 0
+
+  axiosHandler = async (_url, options) => {
+    const page = options.params.page
+    inFlight += 1
+    maxInFlight = Math.max(maxInFlight, inFlight)
+    // Reverse delay slightly on later pages to verify ascending-page merge order.
+    const delayMs = page === 1 ? 20 : 20 + (totalPages - page)
+    await new Promise(resolve => setTimeout(resolve, delayMs))
+    inFlight -= 1
+    return {
+      data: {
+        data: {
+          pageCount: totalPages,
+          list: [
+            { room_id: page * 100, show_status: 1, room_name: `room-${page}` },
+            { room_id: 100, show_status: 2, room_name: `dup-${page}` },
+          ],
+        },
+      },
+    }
+  }
+
+  const startedAt = Date.now()
+  const rooms = await DISCOVERY_WITH_AXIOS.getFollowedRooms('cookie')
+  const elapsedMs = Date.now() - startedAt
+
+  assert.equal(maxInFlight, 5)
+  assert.ok(elapsedMs < 160, `Expected concurrent 10-page fetch to finish under 160ms, got ${elapsedMs}ms`)
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(rooms.map(room => ({ roomId: room.roomId, name: room.name })))),
+    Array.from({ length: totalPages }, (_, index) => ({
+      roomId: (index + 1) * 100,
+      name: `room-${index + 1}`,
+    })),
+  )
+})
+
+test('getFollowedRooms falls back to sequential pagination when pageCount is omitted', async () => {
+  const pages = {
+    1: { list: [{ room_id: 100, show_status: 1, room_name: 'a' }] },
+    2: { list: [{ room_id: 200, show_status: 1, room_name: 'b' }] },
+    3: { list: [{ room_id: 100, show_status: 1, room_name: 'a' }] },
+  }
+  const requested = []
+  axiosHandler = async (_url, options) => {
+    requested.push(options.params.page)
+    return { data: { data: pages[options.params.page] } }
+  }
+
+  const rooms = await DISCOVERY_WITH_AXIOS.getFollowedRooms('cookie')
+  assert.deepEqual(JSON.parse(JSON.stringify(rooms)), [
+    { roomId: 100, name: 'a', showStatus: 1 },
+    { roomId: 200, name: 'b', showStatus: 1 },
+  ])
+  assert.deepEqual(requested, [1, 2, 3])
 })
 
 test('getFollowedRooms stops at pageCount and rejects malformed responses', async () => {

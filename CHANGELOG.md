@@ -5,6 +5,26 @@ All notable changes to this project are documented here.
 This project follows a simple Keep a Changelog-style format and uses semantic
 version numbers. Docker release tags use the full version, such as `2.1.0`.
 
+## 3.15.0 - 2026-12-30
+
+### 新增
+
+- WebUI 无障碍与交互优化：调度时间选择器支持对话框焦点陷阱、内联校验与关闭按钮；新增跳转主内容链接、路由文档标题与单一页面标题；表单错误通过 `aria-describedby` 关联，开关补充 `switch` 语义；数据表补充可滚动区域与行表头语义；日志与二维码状态改为集中式 live 播报，二维码步骤提供图标与文字状态。
+- 密码可见性按钮支持键盘聚焦；移动端导航抽屉补充焦点陷阱、对话框 ARIA 语义与滚动定位间距。
+
+### 变更
+
+- WebUI 统一 `:focus-visible` 双环焦点指示并补充 `forced-colors` 回退，保持原有明暗主题配色，主播名称链接保持原始无下划线样式。
+- 性能优化：密码哈希与认证文件写入改为异步；Cookie 恢复合并并发请求，粉丝状态与礼物/双倍检测并行请求；背包认证错误快速失败，关注列表与鱼吧分页并发读取；缓存 `Intl.DateTimeFormat`；日志改为异步写入与游标增量轮询，页面隐藏时暂停轮询；WebUI 按需挂载当前标签页并拆分异步组件 chunk。
+- CI 外部 Actions 固定到已验证的 commit SHA，并新增仅面向 Stitch 机器人 PR 的受限自动合并工作流。
+
+### 修复
+
+- `config/auth.json` 损坏、格式错误或不可读时登录校验失败关闭，不再回退默认密码；修正密码修改校验错误导致的登录失败计数与 429 自锁定。
+- 移除 URL 查询参数 `web-password` 自动登录，仅清理该参数而不读取或提交密码。
+- 推送渠道地址保存时校验协议与目标地址，阻止回环、内网（需显式 `MAGICPUSH_ALLOW_PRIVATE_HOSTS=true`）、云元数据及重定向 SSRF，并对错误信息脱敏。
+- 加固 Cookie 解析（忽略损坏的百分号编码项、使用无原型对象）并增加 Express 集中错误处理，避免异常 Cookie 导致 500；认证层补充可配置 `TRUST_PROXY` / `COOKIE_SECURE`、会话与登录失败记录上限及过期清理。
+
 ## 3.14.3 - 2026-12-23
 
 ### 修复

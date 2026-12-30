@@ -3,6 +3,7 @@ const { test } = require('node:test')
 const { loadTypeScriptModule } = require('./helpers/typescript-module-loader')
 
 const { createServer } = loadTypeScriptModule('src/docker/server.ts')
+const { parseCookies } = loadTypeScriptModule('src/docker/server-auth.ts')
 const { normalizeDockerConfig } = loadTypeScriptModule('src/core/config-normalization.ts')
 const { buildConfigWithPartialUpdate } = loadTypeScriptModule('src/docker/config-store.ts')
 
@@ -587,5 +588,110 @@ test('createServer handles async auth hint and password updates while rotating s
       headers: { Cookie: rotatedSession },
     })
     assert.deepEqual(rotatedSessionStatus.body, { authenticated: true })
+  })
+})
+
+test('parseCookies returns a null-prototype map and ignores malformed percent-encoding', () => {
+  const empty = parseCookies(undefined)
+  assert.equal(Object.getPrototypeOf(empty), null)
+
+  const parsed = parseCookies('marker=%E0%A4%A; __proto__=polluted; constructor=evil; dykw_session=abc%20123; trailing=ok')
+  assert.equal(Object.getPrototypeOf(parsed), null)
+  assert.equal(parsed.marker, undefined)
+  assert.equal(parsed.dykw_session, 'abc 123')
+  assert.equal(parsed.trailing, 'ok')
+  assert.equal(Object.getOwnPropertyDescriptor(parsed, '__proto__')?.value, 'polluted')
+  assert.equal(({}).polluted, undefined)
+})
+
+test('createServer handles malformed Cookie headers without HTTP 500 and preserves valid sibling sessions', async () => {
+  const { context } = createRouteTestContext()
+
+  await withServer(createServer(context), async (baseUrl) => {
+    const malformedHeader = { Cookie: 'marker=%E0%A4%A' }
+
+    const status = await requestJson(`${baseUrl}/api/auth/status`, { headers: malformedHeader })
+    assert.equal(status.response.status, 200)
+    assert.deepEqual(status.body, { authenticated: false })
+
+    const page = await fetch(`${baseUrl}/`, { headers: malformedHeader })
+    const pageHtml = await page.text()
+    assert.equal(page.status, 200)
+    assert.match(pageHtml, /initialAuthenticated: false/)
+
+    const logout = await requestJson(`${baseUrl}/api/auth/logout`, {
+      method: 'POST',
+      headers: malformedHeader,
+    })
+    assert.equal(logout.response.status, 200)
+    assert.deepEqual(logout.body, { ok: true })
+
+    const protectedConfig = await requestJson(`${baseUrl}/api/config`, { headers: malformedHeader })
+    assert.equal(protectedConfig.response.status, 401)
+    assert.deepEqual(protectedConfig.body, { error: '请先登录' })
+
+    const malformedSession = await requestJson(`${baseUrl}/api/auth/status`, {
+      headers: { Cookie: 'dykw_session=%E0%A4%A' },
+    })
+    assert.equal(malformedSession.response.status, 200)
+    assert.deepEqual(malformedSession.body, { authenticated: false })
+
+    const validSessionCookie = await loginAndGetSessionCookie(baseUrl)
+    const mixedHeader = { Cookie: `marker=%E0%A4%A; ${validSessionCookie}` }
+
+    const mixedStatus = await requestJson(`${baseUrl}/api/auth/status`, { headers: mixedHeader })
+    assert.equal(mixedStatus.response.status, 200)
+    assert.deepEqual(mixedStatus.body, { authenticated: true })
+
+    const mixedConfig = await requestJson(`${baseUrl}/api/config`, { headers: mixedHeader })
+    assert.equal(mixedConfig.response.status, 200)
+    assert.equal(mixedConfig.body.exists, true)
+  })
+})
+
+test('createServer centralized error handler returns generic responses without leaking stack traces', async () => {
+  const { context } = createRouteTestContext()
+  const originalGetConfig = context.getConfig
+  let shouldThrow = false
+  context.getConfig = () => {
+    if (shouldThrow) {
+      throw new Error('sensitive-internal-secret-boom')
+    }
+    return originalGetConfig()
+  }
+
+  await withServer(createServer(context), async (baseUrl) => {
+    const sessionCookie = await loginAndGetSessionCookie(baseUrl)
+
+    // Invalid JSON body on API route -> clean 400 JSON without stack trace
+    const malformedJson = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"password":',
+    })
+    const malformedJsonText = await malformedJson.text()
+    assert.equal(malformedJson.status, 400)
+    assert.deepEqual(JSON.parse(malformedJsonText), { error: '请求无效' })
+    assert.equal(malformedJsonText.includes('SyntaxError'), false)
+    assert.equal(malformedJsonText.includes('at '), false)
+
+    // Unexpected server error on API route -> clean 500 JSON without internal details or stack trace
+    shouldThrow = true
+    const apiError = await fetch(`${baseUrl}/api/config`, {
+      headers: { Cookie: sessionCookie },
+    })
+    const apiErrorText = await apiError.text()
+    assert.equal(apiError.status, 500)
+    assert.deepEqual(JSON.parse(apiErrorText), { error: '服务器内部错误' })
+    assert.equal(apiErrorText.includes('sensitive-internal-secret-boom'), false)
+    assert.equal(apiErrorText.includes('at '), false)
+
+    // Unexpected server error on page route -> clean 500 plain text without internal details or stack trace
+    const pageError = await fetch(`${baseUrl}/`)
+    const pageErrorText = await pageError.text()
+    assert.equal(pageError.status, 500)
+    assert.equal(pageErrorText, 'Internal Server Error')
+    assert.equal(pageErrorText.includes('sensitive-internal-secret-boom'), false)
+    assert.equal(pageErrorText.includes('at '), false)
   })
 })

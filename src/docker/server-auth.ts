@@ -5,10 +5,21 @@ import type { AppContext } from './server-types'
 const AUTH_COOKIE_NAME = 'dykw_session'
 const AUTH_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 30
 
+export const MAX_SESSIONS = 256
+export const MAX_LOGIN_FAILURE_ENTRIES = 1024
+
+export interface AuthHandlerOptions {
+  cookieSecure?: boolean
+  maxSessions?: number
+  maxLoginFailureEntries?: number
+  now?: () => number
+}
+
 export interface AuthHandlers {
   isAuthenticated(req: express.Request): boolean
   registerAuthRoutes(app: express.Express): void
   registerProtectedBoundary(app: express.Express, isPublicPagePath: (path: string) => boolean): void
+  getStats(): { sessionCount: number, loginFailureCount: number }
 }
 
 export function parseCookies(cookieHeader: string | undefined): Record<string, string> {
@@ -34,10 +45,11 @@ export function parseCookies(cookieHeader: string | undefined): Record<string, s
   return cookies
 }
 
-function serializeCookie(name: string, value: string, options: {
+export function serializeCookie(name: string, value: string, options: {
   maxAge?: number
   httpOnly?: boolean
   sameSite?: 'Strict' | 'Lax'
+  secure?: boolean
 } = {}): string {
   const segments = [`${name}=${encodeURIComponent(value)}`, 'Path=/']
 
@@ -50,6 +62,9 @@ function serializeCookie(name: string, value: string, options: {
   if (options.sameSite) {
     segments.push(`SameSite=${options.sameSite}`)
   }
+  if (options.secure) {
+    segments.push('Secure')
+  }
 
   return segments.join('; ')
 }
@@ -58,16 +73,59 @@ const LOGIN_FAIL_WINDOW_MS = 5 * 60 * 1000
 const LOGIN_FAIL_LIMIT = 5
 const LOGIN_LOCK_MS = 60 * 1000
 
-export function createAuthHandlers(ctx: AppContext): AuthHandlers {
+interface LoginFailureEntry {
+  count: number
+  firstAt: number
+  lockedUntil: number
+}
+
+function isLoginFailureEntryExpired(entry: LoginFailureEntry, currentNow: number): boolean {
+  if (entry.lockedUntil > currentNow) {
+    return false
+  }
+  if (entry.count === 0) {
+    return true
+  }
+  return currentNow - entry.firstAt > LOGIN_FAIL_WINDOW_MS
+}
+
+function evictOldestEntries<K, V>(map: Map<K, V>, maxSize: number): void {
+  while (map.size >= maxSize) {
+    const oldestKey = map.keys().next().value
+    if (oldestKey === undefined) {
+      break
+    }
+    map.delete(oldestKey)
+  }
+}
+
+export function createAuthHandlers(ctx: AppContext, options: AuthHandlerOptions = {}): AuthHandlers {
+  const maxSessions = Math.max(1, options.maxSessions ?? MAX_SESSIONS)
+  const maxLoginFailureEntries = Math.max(1, options.maxLoginFailureEntries ?? MAX_LOGIN_FAILURE_ENTRIES)
+  const now = options.now ?? (() => Date.now())
   const sessions = new Map<string, number>()
   // 简单的暴力破解防护：同一 IP 5 分钟内失败 5 次，锁 60 秒
-  const loginFailures = new Map<string, { count: number, firstAt: number, lockedUntil: number }>()
+  const loginFailures = new Map<string, LoginFailureEntry>()
 
-  function cleanupExpiredSessions(): void {
-    const now = Date.now()
+  function isSecureCookie(req: express.Request): boolean {
+    if (typeof options.cookieSecure === 'boolean') {
+      return options.cookieSecure
+    }
+    return Boolean(req.secure)
+  }
+
+  function cleanupExpiredSessions(currentNow = now()): void {
     for (const [token, expiresAt] of sessions.entries()) {
-      if (expiresAt <= now) {
+      if (expiresAt <= currentNow) {
         sessions.delete(token)
+      }
+    }
+  }
+
+  function cleanupExpiredLoginFailures(currentNow = now()): void {
+    for (const [key, entry] of loginFailures.entries()) {
+      if (isLoginFailureEntryExpired(entry, currentNow)) {
+        loginFailures.delete(key)
       }
     }
   }
@@ -79,14 +137,15 @@ export function createAuthHandlers(ctx: AppContext): AuthHandlers {
   }
 
   function isAuthenticated(req: express.Request): boolean {
-    cleanupExpiredSessions()
+    const currentNow = now()
+    cleanupExpiredSessions(currentNow)
     const token = getSessionToken(req)
     if (!token) {
       return false
     }
 
     const expiresAt = sessions.get(token)
-    if (!expiresAt || expiresAt <= Date.now()) {
+    if (!expiresAt || expiresAt <= currentNow) {
       sessions.delete(token)
       return false
     }
@@ -94,12 +153,16 @@ export function createAuthHandlers(ctx: AppContext): AuthHandlers {
     return true
   }
 
-  function issueSession(res: express.Response): void {
+  function issueSession(req: express.Request, res: express.Response): void {
+    const currentNow = now()
+    cleanupExpiredSessions(currentNow)
+    evictOldestEntries(sessions, maxSessions)
     const token = crypto.randomBytes(24).toString('hex')
-    sessions.set(token, Date.now() + (AUTH_COOKIE_MAX_AGE_SECONDS * 1000))
+    sessions.set(token, currentNow + (AUTH_COOKIE_MAX_AGE_SECONDS * 1000))
     res.setHeader('Set-Cookie', serializeCookie(AUTH_COOKIE_NAME, token, {
       maxAge: AUTH_COOKIE_MAX_AGE_SECONDS,
       sameSite: 'Strict',
+      secure: isSecureCookie(req),
     }))
   }
 
@@ -111,6 +174,7 @@ export function createAuthHandlers(ctx: AppContext): AuthHandlers {
     res.setHeader('Set-Cookie', serializeCookie(AUTH_COOKIE_NAME, '', {
       maxAge: 0,
       sameSite: 'Strict',
+      secure: isSecureCookie(req),
     }))
   }
 
@@ -119,36 +183,39 @@ export function createAuthHandlers(ctx: AppContext): AuthHandlers {
   }
 
   function checkLoginThrottle(req: express.Request): string | null {
+    const currentNow = now()
+    cleanupExpiredLoginFailures(currentNow)
     const key = clientKey(req)
     const entry = loginFailures.get(key)
     if (!entry) {
       return null
     }
-    const now = Date.now()
-    if (entry.lockedUntil > now) {
-      const seconds = Math.ceil((entry.lockedUntil - now) / 1000)
+    if (entry.lockedUntil > currentNow) {
+      const seconds = Math.ceil((entry.lockedUntil - currentNow) / 1000)
       return `密码错误次数过多，请 ${seconds} 秒后再试`
-    }
-    if (now - entry.firstAt > LOGIN_FAIL_WINDOW_MS) {
-      loginFailures.delete(key)
     }
     return null
   }
 
   function recordLoginFailure(req: express.Request): void {
+    const currentNow = now()
+    cleanupExpiredLoginFailures(currentNow)
     const key = clientKey(req)
-    const now = Date.now()
     const entry = loginFailures.get(key)
-    if (!entry || now - entry.firstAt > LOGIN_FAIL_WINDOW_MS) {
-      loginFailures.set(key, { count: 1, firstAt: now, lockedUntil: 0 })
+    if (!entry) {
+      evictOldestEntries(loginFailures, maxLoginFailureEntries)
+      loginFailures.set(key, { count: 1, firstAt: currentNow, lockedUntil: 0 })
       return
     }
     entry.count += 1
     if (entry.count >= LOGIN_FAIL_LIMIT) {
-      entry.lockedUntil = now + LOGIN_LOCK_MS
+      entry.lockedUntil = currentNow + LOGIN_LOCK_MS
       entry.count = 0
-      entry.firstAt = now
+      entry.firstAt = currentNow
     }
+    // 刷新插入顺序，避免活跃攻击者 IP 先于旧条目被淘汰
+    loginFailures.delete(key)
+    loginFailures.set(key, entry)
   }
 
   function clearLoginFailures(req: express.Request): void {
@@ -177,7 +244,7 @@ export function createAuthHandlers(ctx: AppContext): AuthHandlers {
       }
 
       clearLoginFailures(req)
-      issueSession(res)
+      issueSession(req, res)
       res.json({ ok: true })
     })
 
@@ -231,14 +298,16 @@ export function createAuthHandlers(ctx: AppContext): AuthHandlers {
 
       const result = await ctx.passwordStore.change(currentPassword, newPassword)
       if (!result.ok) {
-        recordLoginFailure(req)
+        if (result.code === 'INVALID_CURRENT_PASSWORD') {
+          recordLoginFailure(req)
+        }
         return res.status(400).json({ error: result.error || '修改失败' })
       }
 
       clearLoginFailures(req)
       // 改密后所有旧会话失效，给当前请求换一个新会话，避免自己被踢下线
       sessions.clear()
-      issueSession(res)
+      issueSession(req, res)
       res.json({ ok: true, info: ctx.passwordStore.info() })
     })
   }
@@ -270,9 +339,17 @@ export function createAuthHandlers(ctx: AppContext): AuthHandlers {
     })
   }
 
+  function getStats(): { sessionCount: number, loginFailureCount: number } {
+    return {
+      sessionCount: sessions.size,
+      loginFailureCount: loginFailures.size,
+    }
+  }
+
   return {
     isAuthenticated,
     registerAuthRoutes,
     registerProtectedBoundary,
+    getStats,
   }
 }

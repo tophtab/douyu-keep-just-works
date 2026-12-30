@@ -245,15 +245,17 @@ export function recordTaskRun(args: {
   return record
 }
 
+const SHANGHAI_DAY_KEY_FORMATTER = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+})
+
 /** 上海时区的日期键（YYYY-MM-DD） */
 function shanghaiDayKey(value: string | Date): string {
   const date = typeof value === 'string' ? new Date(value) : value
-  return new Intl.DateTimeFormat('sv-SE', {
-    timeZone: 'Asia/Shanghai',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(date)
+  return SHANGHAI_DAY_KEY_FORMATTER.format(date)
 }
 
 /** 取某任务在指定日期（上海时区 YYYY-MM-DD）最后一次执行记录 */
@@ -326,20 +328,22 @@ export function clearRunHistory(): void {
 
 // ---------------------------------------------------------------- 卡片构造
 
+const SHANGHAI_TIME_FORMATTER = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Shanghai',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+})
+
 function formatTime(value: string): string {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) {
     return value
   }
-  return new Intl.DateTimeFormat('sv-SE', {
-    timeZone: 'Asia/Shanghai',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  }).format(date)
+  return SHANGHAI_TIME_FORMATTER.format(date)
 }
 
 function formatDuration(record: TaskRunRecord): string {

@@ -22,6 +22,16 @@ function currentConfig(): PushReportConfig {
   }
 }
 
+const RUN_TIME_FORMATTER = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Shanghai',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+})
+
 export function formatRunTime(record?: TaskRunRecord): string {
   if (!record) {
     return '—'
@@ -30,15 +40,7 @@ export function formatRunTime(record?: TaskRunRecord): string {
   if (Number.isNaN(date.getTime())) {
     return record.finishedAt
   }
-  return new Intl.DateTimeFormat('sv-SE', {
-    timeZone: 'Asia/Shanghai',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  }).format(date)
+  return RUN_TIME_FORMATTER.format(date)
 }
 
 export function usePushReportPage() {

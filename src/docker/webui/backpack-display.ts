@@ -17,6 +17,24 @@ export function normalizeExpiringThresholdHours(value: unknown): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_EXPIRING_GIFT_THRESHOLD_HOURS
 }
 
+function createBackpackTimestampFormatter(): Intl.DateTimeFormat | null {
+  try {
+    return new Intl.DateTimeFormat('zh-CN', {
+      timeZone: 'Asia/Shanghai',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+      hourCycle: 'h23',
+    })
+  } catch {
+    return null
+  }
+}
+
+const BACKPACK_TIMESTAMP_FORMATTER = createBackpackTimestampFormatter()
+
 function formatTimestamp(value: number | undefined): string {
   if (!value) {
     return '-'
@@ -25,23 +43,18 @@ function formatTimestamp(value: number | undefined): string {
   if (Number.isNaN(date.getTime())) {
     return '-'
   }
-  try {
-    const parts = new Intl.DateTimeFormat('zh-CN', {
-      timeZone: 'Asia/Shanghai',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-      hourCycle: 'h23',
-    }).formatToParts(date)
-    const getPart = (type: Intl.DateTimeFormatPartTypes) => parts.find(part => part.type === type)?.value || '00'
-    return `${getPart('month')}/${getPart('day')} ${getPart('hour')}:${getPart('minute')}`
-  } catch {
-    const shanghaiTime = new Date(date.getTime() + 8 * 60 * 60 * 1000)
-    const pad = (part: number): string => String(part).padStart(2, '0')
-    return `${pad(shanghaiTime.getUTCMonth() + 1)}/${pad(shanghaiTime.getUTCDate())} ${pad(shanghaiTime.getUTCHours())}:${pad(shanghaiTime.getUTCMinutes())}`
+  if (BACKPACK_TIMESTAMP_FORMATTER) {
+    try {
+      const parts = BACKPACK_TIMESTAMP_FORMATTER.formatToParts(date)
+      const getPart = (type: Intl.DateTimeFormatPartTypes) => parts.find(part => part.type === type)?.value || '00'
+      return `${getPart('month')}/${getPart('day')} ${getPart('hour')}:${getPart('minute')}`
+    } catch {
+      // 回退到手动 UTC+8 格式化
+    }
   }
+  const shanghaiTime = new Date(date.getTime() + 8 * 60 * 60 * 1000)
+  const pad = (part: number): string => String(part).padStart(2, '0')
+  return `${pad(shanghaiTime.getUTCMonth() + 1)}/${pad(shanghaiTime.getUTCDate())} ${pad(shanghaiTime.getUTCHours())}:${pad(shanghaiTime.getUTCMinutes())}`
 }
 
 function formatRemainingTime(expireTime: number | undefined): string {

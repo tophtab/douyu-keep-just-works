@@ -1,16 +1,18 @@
 import { DOCKER_TIMEZONE } from './runtime-constants'
 
+const DOCKER_DATETIME_FORMATTER = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: DOCKER_TIMEZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+})
+
 export function createStatusTimestamp(): string {
-  return new Intl.DateTimeFormat('sv-SE', {
-    timeZone: DOCKER_TIMEZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  }).format(new Date()).replace(' ', 'T')
+  return DOCKER_DATETIME_FORMATTER.format(new Date()).replace(' ', 'T')
 }
 
 export function formatScheduleForLog(value: string | null): string {
@@ -23,14 +25,5 @@ export function formatScheduleForLog(value: string | null): string {
     return value
   }
 
-  return `${new Intl.DateTimeFormat('sv-SE', {
-    timeZone: DOCKER_TIMEZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  }).format(date)}  (UTC+08:00)`
+  return `${DOCKER_DATETIME_FORMATTER.format(date)}  (UTC+08:00)`
 }

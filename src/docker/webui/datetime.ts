@@ -1,13 +1,4 @@
-export function formatDate(value: string | null): string {
-  if (!value) {
-    return '无'
-  }
-
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) {
-    return value
-  }
-
+function createShanghaiMinuteFormatter(): Intl.DateTimeFormat | null {
   try {
     return new Intl.DateTimeFormat('zh-CN', {
       timeZone: 'Asia/Shanghai',
@@ -18,10 +9,33 @@ export function formatDate(value: string | null): string {
       minute: '2-digit',
       hour12: false,
       hourCycle: 'h23',
-    }).format(date)
+    })
   } catch {
-    return formatShanghaiMinuteFallback(date)
+    return null
   }
+}
+
+const SHANGHAI_MINUTE_FORMATTER = createShanghaiMinuteFormatter()
+
+export function formatDate(value: string | null): string {
+  if (!value) {
+    return '无'
+  }
+
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) {
+    return value
+  }
+
+  if (SHANGHAI_MINUTE_FORMATTER) {
+    try {
+      return SHANGHAI_MINUTE_FORMATTER.format(date)
+    } catch {
+      // 回退到手动 UTC+8 格式化
+    }
+  }
+
+  return formatShanghaiMinuteFallback(date)
 }
 
 function padDatePart(value: number): string {

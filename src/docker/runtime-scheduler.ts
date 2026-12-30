@@ -7,6 +7,7 @@ import { createTaskRecord, formatTaskList, getTaskConfig, getTaskCron, getTaskLa
 import type { TaskType } from './task-metadata'
 import { DOCKER_TIMEZONE } from './runtime-constants'
 import type { StatusCacheScope } from './runtime-cache'
+import type { CookieRecoverySnapshot } from './runtime-cookie-recovery'
 import { createStatusTimestamp, formatScheduleForLog } from './runtime-time'
 import {
   triggerRuntimeTask,
@@ -28,7 +29,11 @@ interface DockerTaskSchedulerDeps {
   logSystem: (message: string) => void
   taskLoggers: Record<TaskType, (message: string) => void>
   resolveCookieForUrl: (targetUrl: string) => string
-  refreshCookieSourceAfterFailure: (error: unknown, context: string) => Promise<boolean>
+  refreshCookieSourceAfterFailure: (
+    error: unknown,
+    context: string,
+    failedCookies?: CookieRecoverySnapshot,
+  ) => Promise<boolean>
   runAndInvalidateStatusCache: (scope: StatusCacheScope, runTask: () => Promise<void>) => Promise<void>
 }
 

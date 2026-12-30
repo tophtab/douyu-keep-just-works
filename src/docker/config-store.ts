@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import process from 'node:process'
 import { normalizeDockerConfig } from '../core/config-normalization'
 import type { DockerConfig, LoginCookiesConfig } from '../core/types'
 import { jsonEquals } from './config-equality'
@@ -35,6 +37,20 @@ export function saveConfigToDisk(configPath: string, config: DockerConfig): void
     fs.mkdirSync(dir, { recursive: true })
   }
   fs.writeFileSync(resolvedConfigPath, JSON.stringify(config, null, 2), 'utf-8')
+}
+
+export async function saveConfigToDiskAsync(configPath: string, config: DockerConfig): Promise<void> {
+  const resolvedConfigPath = path.resolve(configPath)
+  const dir = path.dirname(resolvedConfigPath)
+  await fs.promises.mkdir(dir, { recursive: true })
+  const tempPath = `${resolvedConfigPath}.${process.pid}.${randomUUID()}.tmp`
+  try {
+    await fs.promises.writeFile(tempPath, JSON.stringify(config, null, 2), 'utf-8')
+    await fs.promises.rename(tempPath, resolvedConfigPath)
+  } catch (error: unknown) {
+    await fs.promises.unlink(tempPath).catch(() => {})
+    throw error
+  }
 }
 
 export function configsEqual(a: DockerConfig | null, b: DockerConfig): boolean {

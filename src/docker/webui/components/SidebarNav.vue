@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { ThemeMode } from '../../../core/types'
 import type { WebUiPageMeta, WebUiPageTab } from '../navigation'
 
@@ -7,6 +8,7 @@ const props = defineProps<{
   appName: string
   drawerOpen: boolean
   handleTabKeydown: (event: KeyboardEvent) => void
+  isMobileViewport: boolean
   savingThemeMode: ThemeMode | null
   selectTab: (tab: WebUiPageTab) => void
   selectThemeMode: (mode: ThemeMode) => void
@@ -21,6 +23,8 @@ const emit = defineEmits<{
   select: [tab: WebUiPageTab]
 }>()
 
+const isMobileDialog = computed(() => props.isMobileViewport && props.drawerOpen)
+
 function handleSelect(tab: WebUiPageTab): void {
   props.selectTab(tab)
   // 移动端抽屉里点完导航就收起，避免遮挡内容
@@ -32,7 +36,15 @@ const PROJECT_URL = 'https://github.com/tophtab/douyu-keep-just-works'
 </script>
 
 <template>
-  <aside id="app-sidebar" class="sidebar" :class="{ 'sidebar-drawer-open': drawerOpen }" :aria-hidden="drawerOpen ? 'false' : undefined">
+  <aside
+    id="app-sidebar"
+    class="sidebar"
+    :class="{ 'sidebar-drawer-open': drawerOpen }"
+    :role="isMobileDialog ? 'dialog' : undefined"
+    :aria-modal="isMobileDialog ? 'true' : undefined"
+    :aria-label="isMobileDialog ? '导航菜单' : '主导航'"
+    :aria-hidden="isMobileViewport && !drawerOpen ? 'true' : undefined"
+  >
     <div class="brand-row">
       <img class="brand-logo" src="/icon.png" alt="" aria-hidden="true">
       <h1 class="brand-title">

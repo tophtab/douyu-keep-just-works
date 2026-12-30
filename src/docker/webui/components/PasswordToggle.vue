@@ -13,7 +13,6 @@ const emit = defineEmits<{
   <button
     class="auth-password-toggle"
     type="button"
-    tabindex="-1"
     :aria-pressed="pressed ? 'true' : 'false'"
     :aria-label="pressed ? '隐藏密码' : '显示密码'"
     :title="pressed ? '隐藏密码' : '显示密码'"

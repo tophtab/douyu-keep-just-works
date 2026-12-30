@@ -48,7 +48,7 @@ export function useLogsPage(activeTab: Readonly<Ref<string>>, authenticated: Rea
       void loadLogDays()
       void loadLogs()
     }
-  })
+  }, { immediate: true })
 
   onMounted(() => {
     autoRefreshTimer = window.setInterval(() => {

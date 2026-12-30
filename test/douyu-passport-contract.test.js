@@ -746,6 +746,72 @@ test('passport QR login session persists passport and main before retryable Yuba
   }
 })
 
+test('DockerPassportQrLoginService deduplicates concurrent polls and ignores stale responses after cancel', async () => {
+  let upstreamPollCalls = 0
+  let resolvePoll = null
+  const { DockerPassportQrLoginService } = loadTypeScriptModule('src/docker/runtime-passport-qr-login.ts', {
+    qrcode: {
+      __esModule: true,
+      default: {
+        toDataURL: async () => 'data:image/png;base64,qr-dedup',
+      },
+    },
+    './runtime-notify': {
+      notifyLoginSuccess: async () => {},
+    },
+    '../core/douyu-passport': {
+      createDouyuPassportDeviceCookie: () => 'dy_did=did-dedup',
+      generateDouyuPassportQrChallenge: async () => ({
+        code: 'scan-code-dedup',
+        qrUrl: 'https://m.douyu.com/qr',
+        expiresIn: 300,
+        expiresAt: Date.now() + 300000,
+      }),
+      pollDouyuPassportQrAuth: async () => {
+        upstreamPollCalls += 1
+        return await new Promise((resolve) => {
+          resolvePoll = resolve
+        })
+      },
+      fetchDouyuMainCookiesFromLoginUrl: async () => {
+        throw new Error('should not be called')
+      },
+      fetchDouyuYubaCookiesWithPassport: async () => {
+        throw new Error('should not be called')
+      },
+    },
+  })
+
+  const service = new DockerPassportQrLoginService({
+    getCurrentMainCookie: () => '',
+    getCurrentYubaCookie: () => '',
+    getManualPassportCookie: () => '',
+    persistCookieSnapshot: () => createDockerConfig(),
+  })
+
+  await service.start()
+  const poll1 = service.poll()
+  const poll2 = service.poll()
+  const poll3 = service.poll()
+  assert.equal(upstreamPollCalls, 1)
+
+  resolvePoll({ status: 'scanned', message: '客户端已扫码' })
+  const [res1, res2, res3] = await Promise.all([poll1, poll2, poll3])
+  assert.equal(res1.status, 'scanned')
+  assert.deepEqual(res2, res1)
+  assert.deepEqual(res3, res1)
+
+  // Cancel while another poll is in flight; stale upstream result must not overwrite cancelled status
+  const inFlightPoll = service.poll()
+  assert.equal(upstreamPollCalls, 2)
+  const cancelled = service.cancel()
+  assert.equal(cancelled.status, 'cancelled')
+  resolvePoll({ status: 'scanned', message: '客户端已扫码' })
+  const staleResult = await inFlightPoll
+  assert.equal(staleResult.status, 'cancelled')
+  assert.equal(service.getStatus().status, 'cancelled')
+})
+
 test('DockerRuntimeCookieRecoveryService coalesces five concurrent failing requests into one recovery, persistence, and cache invalidation', async () => {
   let safeAuthCalls = 0
   let recoverCalls = 0

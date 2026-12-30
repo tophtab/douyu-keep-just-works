@@ -469,6 +469,70 @@ test('createServer keeps local cookie diagnostics and removes cloud-only routes'
   })
 })
 
+test('createServer awaits async log routes and supports optional cursor delta polling on GET /api/logs', async () => {
+  const { context } = createRouteTestContext()
+  const entries = [
+    { timestamp: '2026-01-15T10:00:00', category: '系统', message: '第一条' },
+    { timestamp: '2026-01-15T10:00:01', category: '系统', message: '第二条' },
+  ]
+  let cleared = false
+  context.getLogs = () => [...entries]
+  context.getLogsSince = (cursor) => {
+    if (!cursor) {
+      return { cursor: 'store:1:2', reset: true, logs: [...entries] }
+    }
+    if (cursor === 'store:1:2') {
+      return { cursor: 'store:1:2', reset: false, logs: [] }
+    }
+    return { cursor: 'store:1:2', reset: true, logs: [...entries] }
+  }
+  context.getLogsForDay = async day => [{ timestamp: `${day}T09:00:00`, category: '历史', message: `day-${day}` }]
+  context.listLogDays = async () => ['2026-01-15', '2026-01-14']
+  context.clearLogs = async () => {
+    cleared = true
+  }
+
+  await withServer(createServer(context), async (baseUrl) => {
+    const sessionCookie = await loginAndGetSessionCookie(baseUrl)
+    const headers = { Cookie: sessionCookie }
+
+    // Legacy raw array when after is omitted
+    const rawLogs = await requestJson(`${baseUrl}/api/logs`, { headers })
+    assert.equal(rawLogs.response.status, 200)
+    assert.deepEqual(rawLogs.body, entries)
+
+    // Initial cursor poll
+    const initialDelta = await requestJson(`${baseUrl}/api/logs?after=`, { headers })
+    assert.equal(initialDelta.response.status, 200)
+    assert.deepEqual(initialDelta.body, { cursor: 'store:1:2', reset: true, logs: entries })
+
+    // Idle cursor poll
+    const idleDelta = await requestJson(`${baseUrl}/api/logs?after=${encodeURIComponent('store:1:2')}`, { headers })
+    assert.equal(idleDelta.response.status, 200)
+    assert.deepEqual(idleDelta.body, { cursor: 'store:1:2', reset: false, logs: [] })
+
+    // Historical day read (async)
+    const dayLogs = await requestJson(`${baseUrl}/api/logs?date=2026-01-14`, { headers })
+    assert.equal(dayLogs.response.status, 200)
+    assert.deepEqual(dayLogs.body, [{ timestamp: '2026-01-14T09:00:00', category: '历史', message: 'day-2026-01-14' }])
+
+    // Invalid date returns 400
+    const invalidDate = await requestJson(`${baseUrl}/api/logs?date=bad`, { headers })
+    assert.equal(invalidDate.response.status, 400)
+
+    // Async day list
+    const days = await requestJson(`${baseUrl}/api/logs/days`, { headers })
+    assert.equal(days.response.status, 200)
+    assert.deepEqual(days.body, { days: ['2026-01-15', '2026-01-14'] })
+
+    // Async clearLogs
+    const del = await requestJson(`${baseUrl}/api/logs`, { method: 'DELETE', headers })
+    assert.equal(del.response.status, 200)
+    assert.deepEqual(del.body, { ok: true })
+    assert.equal(cleared, true)
+  })
+})
+
 test('createServer handles async auth hint and password updates while rotating sessions', async () => {
   const { context } = createRouteTestContext()
 

@@ -55,6 +55,14 @@ interface RawLogEntry {
   message?: unknown
 }
 
+interface RawLogDeltaResponse {
+  cursor?: unknown
+  reset?: unknown
+  logs?: unknown
+}
+
+const MAX_LIVE_LOGS = 500
+
 export const overview = ref<WebUiOverview | null>(null)
 export const logs = ref<LogEntry[]>([])
 export const logsError = ref('')
@@ -68,6 +76,8 @@ export const logsSelectedDay = ref('')
 export const logsDays = ref<string[]>([])
 export const surfaceRefreshLoading = ref(false)
 
+let logsCursor = ''
+let logDaysPending: Promise<void> | null = null
 let surfaceRefreshPending: Promise<void> | null = null
 
 function normalizeLogs(data: unknown): LogEntry[] {
@@ -96,6 +106,7 @@ export function clearProtectedState(): void {
   rawConfig.value = null
   overview.value = null
   logs.value = []
+  logsCursor = ''
   logsError.value = ''
   logsRefreshedAt.value = null
 }
@@ -124,13 +135,26 @@ export async function loadOverview(): Promise<void> {
 }
 
 export async function loadLogDays(): Promise<void> {
-  try {
-    const res = await requestJson<{ days?: unknown }>('/api/logs/days', { errorToast: false })
-    const days = Array.isArray(res?.days) ? res.days.filter((d): d is string => typeof d === 'string') : []
-    logsDays.value = days
-  } catch {
-    // 取不到日期列表时只影响选择器，不影响日志本身
+  if (logDaysPending) {
+    return await logDaysPending
   }
+
+  const pending = (async () => {
+    try {
+      const res = await requestJson<{ days?: unknown }>('/api/logs/days', { errorToast: false })
+      const days = Array.isArray(res?.days) ? res.days.filter((d): d is string => typeof d === 'string') : []
+      logsDays.value = days
+    } catch {
+      // 取不到日期列表时只影响选择器，不影响日志本身
+    }
+  })().finally(() => {
+    if (logDaysPending === pending) {
+      logDaysPending = null
+    }
+  })
+
+  logDaysPending = pending
+  return await pending
 }
 
 export async function loadLogs(showSuccessToast = false): Promise<boolean | undefined> {
@@ -139,9 +163,27 @@ export async function loadLogs(showSuccessToast = false): Promise<boolean | unde
 
   try {
     const day = logsSelectedDay.value
-    const url = day ? `/api/logs?date=${encodeURIComponent(day)}` : '/api/logs'
-    logs.value = normalizeLogs(await requestJson<RawLogEntry[]>(url))
-    void loadLogDays()
+    if (day) {
+      logsCursor = ''
+      const url = `/api/logs?date=${encodeURIComponent(day)}`
+      logs.value = normalizeLogs(await requestJson<RawLogEntry[]>(url))
+    } else {
+      const url = `/api/logs?after=${encodeURIComponent(logsCursor)}`
+      const response = await requestJson<RawLogEntry[] | RawLogDeltaResponse>(url)
+      if (Array.isArray(response)) {
+        logsCursor = ''
+        logs.value = normalizeLogs(response)
+      } else if (response && typeof response === 'object') {
+        logsCursor = typeof response.cursor === 'string' ? response.cursor : ''
+        const nextEntries = normalizeLogs(response.logs)
+        if (response.reset === true) {
+          logs.value = nextEntries.length > MAX_LIVE_LOGS ? nextEntries.slice(-MAX_LIVE_LOGS) : nextEntries
+        } else if (nextEntries.length > 0) {
+          const merged = logs.value.concat(nextEntries)
+          logs.value = merged.length > MAX_LIVE_LOGS ? merged.slice(-MAX_LIVE_LOGS) : merged
+        }
+      }
+    }
     logsRefreshedAt.value = new Date().toISOString()
     return true
   } catch (error) {
@@ -163,8 +205,10 @@ export async function clearLogs(): Promise<void> {
 
   try {
     await requestJson('/api/logs', { method: 'DELETE' })
+    logsCursor = ''
     showToast('日志已清空', true)
     await loadLogs()
+    await loadLogDays()
     await loadOverview()
   } catch (error) {
     if (!isUnauthorizedError(error)) {
@@ -192,6 +236,7 @@ export async function loadActiveTabData(activeTab: WebUiPageTab): Promise<void> 
   }
   if (activeTab === 'logs' && !logsLoading.value && !logsRefreshedAt.value) {
     await loadLogs()
+    await loadLogDays()
   }
 }
 

@@ -3,9 +3,21 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { formatDate } from './datetime'
 import { clearLogs, loadLogDays, loadLogs, logs, logsAutoRefresh, logsClearing, logsDays, logsError, logsLoading, logsRefreshedAt, logsSelectedDay } from './resource-state'
 
+function isDocumentHidden(): boolean {
+  return typeof document !== 'undefined' && document.hidden
+}
+
+function getLocalDateKey(now = new Date()): string {
+  const year = now.getFullYear()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
 export function useLogsPage(activeTab: Readonly<Ref<string>>, authenticated: Readonly<Ref<boolean>>) {
   const logBoxRef = ref<HTMLElement | null>(null)
   let autoRefreshTimer: number | undefined
+  let lastDateKey = getLocalDateKey()
 
   const isToday = computed(() => !logsSelectedDay.value)
   const activeDayLabel = computed(() => (logsSelectedDay.value ? logsSelectedDay.value : '今日实时'))
@@ -31,6 +43,29 @@ export function useLogsPage(activeTab: Readonly<Ref<string>>, authenticated: Rea
     logsSelectedDay.value = day
     void loadLogs()
   }
+
+  function pollLogsIfNeeded(): void {
+    // 历史日期是静态文件，不需要轮询；标签页隐藏时暂停轮询
+    if (!isToday.value || isDocumentHidden()) {
+      return
+    }
+    if (authenticated.value && activeTab.value === 'logs' && logsAutoRefresh.value && !logsLoading.value) {
+      const currentDateKey = getLocalDateKey()
+      if (currentDateKey !== lastDateKey) {
+        lastDateKey = currentDateKey
+        void loadLogDays()
+      }
+      void loadLogs()
+    }
+  }
+
+  function handleVisibilityChange(): void {
+    if (isDocumentHidden()) {
+      return
+    }
+    pollLogsIfNeeded()
+  }
+
   const formattedLogs = computed(() => logs.value.map(log => ({
     ...log,
     timestamp: formatDate(log.timestamp),
@@ -45,26 +80,27 @@ export function useLogsPage(activeTab: Readonly<Ref<string>>, authenticated: Rea
 
   watch([activeTab, authenticated], ([nextTab, nextAuthenticated]) => {
     if (nextAuthenticated && nextTab === 'logs' && !logsLoading.value) {
+      lastDateKey = getLocalDateKey()
       void loadLogDays()
       void loadLogs()
     }
   }, { immediate: true })
 
   onMounted(() => {
-    autoRefreshTimer = window.setInterval(() => {
-      // 历史日期是静态文件，不需要轮询
-      if (!isToday.value) {
-        return
-      }
-      if (authenticated.value && activeTab.value === 'logs' && logsAutoRefresh.value && !logsLoading.value) {
-        void loadLogs()
-      }
-    }, 5000)
+    lastDateKey = getLocalDateKey()
+    autoRefreshTimer = window.setInterval(pollLogsIfNeeded, 5000)
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange)
+    }
   })
 
   onBeforeUnmount(() => {
     if (autoRefreshTimer !== undefined) {
       window.clearInterval(autoRefreshTimer)
+      autoRefreshTimer = undefined
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
   })
 

@@ -21,6 +21,7 @@ interface PassportQrLoginResponse {
 }
 
 let cookieDiagnosticsPending: Promise<CookieDiagnostics> | null = null
+let passportQrPollPending: Promise<PassportQrLoginPublicStatus | undefined | null> | null = null
 
 async function refreshOverviewAfterCookieChange(options: { showSuccessToast?: boolean } = {}): Promise<void> {
   await refreshOverviewSurface('overview', false)
@@ -58,6 +59,7 @@ async function requestPassportQrLoginStatus(pathname: string): Promise<PassportQ
 }
 
 export async function startPassportQrLogin(): Promise<PassportQrLoginPublicStatus | undefined | null> {
+  passportQrPollPending = null
   passportQrLoginBusy.value = true
   try {
     return await requestPassportQrLoginStatus('/api/cookie-source/passport-login/start')
@@ -67,18 +69,32 @@ export async function startPassportQrLogin(): Promise<PassportQrLoginPublicStatu
 }
 
 export async function pollPassportQrLogin(): Promise<PassportQrLoginPublicStatus | undefined | null> {
-  const status = await requestPassportQrLoginStatus('/api/cookie-source/passport-login/poll')
-  if (status?.status === 'yuba_saved') {
-    showToast('扫码登录快照已保存', true)
-  } else if (status?.status === 'yuba_failed') {
-    showToast('主站登录态已保存，鱼吧登录态可重试', false)
-  } else if (status?.status === 'failed' || status?.status === 'expired' || status?.status === 'cancelled') {
-    showToast(status.message, false)
+  if (passportQrPollPending) {
+    return await passportQrPollPending
   }
-  return status
+
+  const pending = (async () => {
+    const status = await requestPassportQrLoginStatus('/api/cookie-source/passport-login/poll')
+    if (status?.status === 'yuba_saved') {
+      showToast('扫码登录快照已保存', true)
+    } else if (status?.status === 'yuba_failed') {
+      showToast('主站登录态已保存，鱼吧登录态可重试', false)
+    } else if (status?.status === 'failed' || status?.status === 'expired' || status?.status === 'cancelled') {
+      showToast(status.message, false)
+    }
+    return status
+  })().finally(() => {
+    if (passportQrPollPending === pending) {
+      passportQrPollPending = null
+    }
+  })
+
+  passportQrPollPending = pending
+  return await pending
 }
 
 export async function cancelPassportQrLogin(): Promise<void> {
+  passportQrPollPending = null
   await requestPassportQrLoginStatus('/api/cookie-source/passport-login/cancel')
 }
 

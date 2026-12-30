@@ -39,6 +39,7 @@ function isTerminalPassportQrStatus(status: PassportQrLoginStatus): boolean {
 
 export class DockerPassportQrLoginService {
   private session: PassportQrLoginSession | null = null
+  private pollPending: Promise<PassportQrLoginPublicStatus> | null = null
 
   constructor(private readonly deps: PassportQrLoginDeps) {}
 
@@ -50,6 +51,7 @@ export class DockerPassportQrLoginService {
       margin: 1,
       width: PASSPORT_QR_IMAGE_SIZE,
     })
+    this.pollPending = null
     this.session = {
       id: randomUUID(),
       code: challenge.code,
@@ -72,6 +74,10 @@ export class DockerPassportQrLoginService {
   }
 
   async poll(): Promise<PassportQrLoginPublicStatus> {
+    if (this.pollPending) {
+      return await this.pollPending
+    }
+
     const session = this.session
     if (!session) {
       throw new Error('扫码登录会话不存在')
@@ -81,46 +87,17 @@ export class DockerPassportQrLoginService {
       return this.toPublicStatus(session)
     }
 
-    try {
-      if (session.status === 'waiting' || session.status === 'scanned') {
-        const pollResult = await pollDouyuPassportQrAuth(session.code, session.passportCookie || '')
-        if (pollResult.status === 'waiting' || pollResult.status === 'scanned') {
-          session.status = pollResult.status
-          session.message = pollResult.status === 'scanned' ? '已扫码，等待确认' : '等待扫码'
-          return this.toPublicStatus(session)
-        }
-        if (pollResult.status === 'expired' || pollResult.status === 'cancelled' || pollResult.status === 'failed') {
-          session.status = pollResult.status
-          session.message = pollResult.message
-          return this.toPublicStatus(session)
-        }
-
-        session.status = 'passport_confirmed'
-        session.message = 'passport 已确认，正在获取主站登录态'
-        session.passportCookie = pollResult.passportCookie
-        session.loginUrl = pollResult.loginUrl
-        return this.toPublicStatus(session)
+    const pending = this.executePoll(session).finally(() => {
+      if (this.pollPending === pending) {
+        this.pollPending = null
       }
-
-      if (session.status === 'passport_confirmed') {
-        await this.completeMainSnapshot(session)
-        return this.toPublicStatus(session)
-      }
-
-      if (session.status === 'main_saved') {
-        await this.completeYubaSnapshot(session)
-        return this.toPublicStatus(session)
-      }
-    } catch (error: unknown) {
-      session.status = 'failed'
-      session.message = '扫码登录失败'
-      session.error = errorMessage(error)
-    }
-
-    return this.toPublicStatus(session)
+    })
+    this.pollPending = pending
+    return await pending
   }
 
   cancel(): PassportQrLoginPublicStatus | null {
+    this.pollPending = null
     const session = this.session
     if (!session) {
       return null
@@ -133,6 +110,7 @@ export class DockerPassportQrLoginService {
   }
 
   async retryYuba(): Promise<PassportQrLoginPublicStatus> {
+    this.pollPending = null
     const currentSession = this.session
     const passportCookie = currentSession?.passportCookie || this.deps.getManualPassportCookie()
     const mainCookie = currentSession?.mainCookie || this.deps.getCurrentMainCookie()
@@ -161,6 +139,55 @@ export class DockerPassportQrLoginService {
       session.status = 'yuba_failed'
       session.message = '鱼吧登录态获取失败，可重试'
       session.error = errorMessage(error)
+    }
+
+    return this.toPublicStatus(session)
+  }
+
+  private isSessionActive(session: PassportQrLoginSession): boolean {
+    return this.session === session && !isTerminalPassportQrStatus(session.status)
+  }
+
+  private async executePoll(session: PassportQrLoginSession): Promise<PassportQrLoginPublicStatus> {
+    try {
+      if (session.status === 'waiting' || session.status === 'scanned') {
+        const pollResult = await pollDouyuPassportQrAuth(session.code, session.passportCookie || '')
+        if (!this.isSessionActive(session)) {
+          return this.toPublicStatus(session)
+        }
+        if (pollResult.status === 'waiting' || pollResult.status === 'scanned') {
+          session.status = pollResult.status
+          session.message = pollResult.status === 'scanned' ? '已扫码，等待确认' : '等待扫码'
+          return this.toPublicStatus(session)
+        }
+        if (pollResult.status === 'expired' || pollResult.status === 'cancelled' || pollResult.status === 'failed') {
+          session.status = pollResult.status
+          session.message = pollResult.message
+          return this.toPublicStatus(session)
+        }
+
+        session.status = 'passport_confirmed'
+        session.message = 'passport 已确认，正在获取主站登录态'
+        session.passportCookie = pollResult.passportCookie
+        session.loginUrl = pollResult.loginUrl
+        return this.toPublicStatus(session)
+      }
+
+      if (session.status === 'passport_confirmed') {
+        await this.completeMainSnapshot(session)
+        return this.toPublicStatus(session)
+      }
+
+      if (session.status === 'main_saved') {
+        await this.completeYubaSnapshot(session)
+        return this.toPublicStatus(session)
+      }
+    } catch (error: unknown) {
+      if (this.isSessionActive(session)) {
+        session.status = 'failed'
+        session.message = '扫码登录失败'
+        session.error = errorMessage(error)
+      }
     }
 
     return this.toPublicStatus(session)
@@ -205,6 +232,9 @@ export class DockerPassportQrLoginService {
       mainCookie: this.deps.getCurrentMainCookie(),
       passportCookie: session.passportCookie,
     })
+    if (!this.isSessionActive(session)) {
+      return
+    }
     session.mainCookie = mainResult.refreshedCookie
     this.deps.persistCookieSnapshot({
       passportCookie: session.passportCookie,
@@ -226,6 +256,9 @@ export class DockerPassportQrLoginService {
         mainCookie: session.mainCookie,
         yubaCookie: this.deps.getCurrentYubaCookie(),
       })
+      if (!this.isSessionActive(session)) {
+        return
+      }
       session.yubaCookie = yubaResult.yubaCookie
       this.deps.persistCookieSnapshot({
         passportCookie: session.passportCookie,
@@ -235,6 +268,9 @@ export class DockerPassportQrLoginService {
       session.status = 'yuba_saved'
       session.message = '登录快照已保存'
     } catch (error: unknown) {
+      if (!this.isSessionActive(session)) {
+        return
+      }
       session.status = 'yuba_failed'
       session.message = '鱼吧登录态获取失败，可重试'
       session.error = errorMessage(error)

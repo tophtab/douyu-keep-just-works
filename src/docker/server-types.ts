@@ -1,7 +1,7 @@
 import type { CookieDiagnostics, DockerConfig, Fans, FansStatusResponse, LoginCookiesConfig, PassportQrLoginPublicStatus, PushReportSnapshot, YubaStatusResponse } from '../core/types'
 import type { WebPasswordStore } from './auth-password'
 import type { DockerConfigUpdate } from './config-store'
-import type { LogEntry } from './logger'
+import type { LogDeltaResponse, LogEntry } from './logger'
 import type { TaskType } from './task-metadata'
 
 export interface JobStatus {
@@ -23,9 +23,10 @@ export interface AppContext {
   syncWithFans(): Promise<{ config: DockerConfig; fans: Fans[] }>
   getStatus(): { collectGift: JobStatus; keepalive: JobStatus; doubleCard: JobStatus; expiringGift: JobStatus; yubaCheckIn: JobStatus }
   getLogs(): LogEntry[]
-  getLogsForDay(day: string): LogEntry[]
-  listLogDays(): string[]
-  clearLogs(): void
+  getLogsSince?(cursor?: string): LogDeltaResponse
+  getLogsForDay(day: string): Promise<LogEntry[]>
+  listLogDays(): Promise<string[]>
+  clearLogs(): Promise<void>
   inspectCookieSource(): Promise<CookieDiagnostics>
   startPassportQrLogin(): Promise<PassportQrLoginPublicStatus>
   getPassportQrLoginStatus(): PassportQrLoginPublicStatus | null

@@ -5,7 +5,7 @@ import { createDefaultDockerConfig } from '../core/config-normalization'
 import type { DockerConfig } from '../core/types'
 import { WebPasswordStore } from './auth-password'
 import { loadConfigFromDisk, saveConfigToDisk } from './config-store'
-import { createLogger, initLogStore } from './logger'
+import { createLogger, flushLogs, initLogStore } from './logger'
 import { createServer } from './server'
 import { createRuntimeAppContext } from './runtime-app-context'
 import { DockerRuntimeCache } from './runtime-cache'
@@ -206,12 +206,22 @@ export function startDockerRuntime(options: DockerRuntimeOptions): void {
     void notifyLoginRequired(process.env.WEB_PORT || webPort)
   }
 
-  const shutdown = () => {
+  let shuttingDown = false
+  const shutdown = async () => {
+    if (shuttingDown) {
+      return
+    }
+    shuttingDown = true
     logSystem('收到停止信号，正在关闭...')
     scheduler.stopJobs()
     reportScheduler.stop()
+    await flushLogs()
     process.exit(0)
   }
-  process.on('SIGTERM', shutdown)
-  process.on('SIGINT', shutdown)
+  process.on('SIGTERM', () => {
+    void shutdown()
+  })
+  process.on('SIGINT', () => {
+    void shutdown()
+  })
 }

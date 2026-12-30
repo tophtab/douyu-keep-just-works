@@ -2,7 +2,7 @@ import type express from 'express'
 import type { DockerConfig } from '../core/types'
 import type { DockerConfigUpdate } from './config-store'
 import { getNextCronRuns, validateCronExpression } from './cron'
-import { sendJsonOk } from './server-route-utils'
+import { sendJsonOk, sendJsonResult } from './server-route-utils'
 import type { AppContext } from './server-types'
 import { getTaskOverviewSummary, hasEnabledTaskConfig, TASK_TYPES, validateTaskConfig } from './task-metadata'
 
@@ -112,11 +112,24 @@ export function registerConfigRoutes(app: express.Express, ctx: AppContext): voi
     res.json({ runs: getNextCronRuns(cron) })
   })
 
-  app.get('/api/logs', (req, res) => {
-    // 不传 date：返回内存里的实时日志（今天）
+  app.get('/api/logs', async (req, res) => {
+    // 不传 date：返回内存里的实时日志（今天），传 after 时返回游标增量
     // 传 date=YYYY-MM-DD：读对应日期的落盘文件，供「运行日志」页看历史
     const date = typeof req.query.date === 'string' ? req.query.date.trim() : ''
     if (!date) {
+      if (typeof req.query.after === 'string') {
+        const after = req.query.after.trim()
+        if (ctx.getLogsSince) {
+          res.json(ctx.getLogsSince(after || undefined))
+          return
+        }
+        res.json({
+          cursor: '',
+          reset: true,
+          logs: ctx.getLogs(),
+        })
+        return
+      }
       res.json(ctx.getLogs())
       return
     }
@@ -124,15 +137,17 @@ export function registerConfigRoutes(app: express.Express, ctx: AppContext): voi
       res.status(400).json({ error: '日期格式应为 YYYY-MM-DD' })
       return
     }
-    res.json(ctx.getLogsForDay(date))
+    await sendJsonResult(res, async () => await ctx.getLogsForDay(date), resolveConfigRouteErrorStatus)
   })
 
-  app.get('/api/logs/days', (_req, res) => {
-    res.json({ days: ctx.listLogDays() })
+  app.get('/api/logs/days', async (_req, res) => {
+    await sendJsonResult(res, async () => ({ days: await ctx.listLogDays() }), resolveConfigRouteErrorStatus)
   })
 
-  app.delete('/api/logs', (_req, res) => {
-    ctx.clearLogs()
-    res.json({ ok: true })
+  app.delete('/api/logs', async (_req, res) => {
+    await sendJsonResult(res, async () => {
+      await ctx.clearLogs()
+      return { ok: true }
+    }, resolveConfigRouteErrorStatus)
   })
 }

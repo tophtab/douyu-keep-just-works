@@ -34,8 +34,10 @@ services:
       - ./config:/app/config
     environment:
       - TZ=Asia/Shanghai
-      - WEB_PASSWORD=password
+      # - WEB_PASSWORD=your-strong-password
 ```
+
+`WEB_PASSWORD` 为可选项：未设置时首次启动默认使用密码 `password`，登录后可在 WebUI 安全页修改密码（修改后写入 `config/auth.json`）。
 
 ### 飞牛 fnOS
 

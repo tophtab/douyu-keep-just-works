@@ -11,6 +11,16 @@ import * as path from 'node:path'
  */
 export type PasswordSource = 'file' | 'env' | 'default'
 
+export type PasswordChangeErrorCode
+  = | 'LOAD_ERROR'
+    | 'INVALID_CURRENT_PASSWORD'
+    | 'VALIDATION_ERROR'
+    | 'WRITE_ERROR'
+
+export type PasswordChangeResult
+  = | { ok: true }
+    | { ok: false, code: PasswordChangeErrorCode, error: string }
+
 export interface PasswordInfo {
   source: PasswordSource
   updatedAt?: string
@@ -243,25 +253,26 @@ export class WebPasswordStore {
     })
   }
 
-  change(currentPassword: string, nextPassword: string): Promise<{ ok: boolean, error?: string }> {
+  change(currentPassword: string, nextPassword: string): Promise<PasswordChangeResult> {
     return this.enqueueFileWrite(async () => {
       if (this.loadError) {
         return {
           ok: false,
+          code: 'LOAD_ERROR',
           error: `密码文件（${this.options.filePath}）加载失败，已拒绝修改密码。请修复或删除损坏的 config/auth.json 后重启服务。`,
         }
       }
       if (!(await this.verify(currentPassword))) {
-        return { ok: false, error: '当前密码不正确' }
+        return { ok: false, code: 'INVALID_CURRENT_PASSWORD', error: '当前密码不正确' }
       }
       if (nextPassword.length < MIN_PASSWORD_LENGTH) {
-        return { ok: false, error: `新密码至少 ${MIN_PASSWORD_LENGTH} 位` }
+        return { ok: false, code: 'VALIDATION_ERROR', error: `新密码至少 ${MIN_PASSWORD_LENGTH} 位` }
       }
       if (nextPassword.length > MAX_PASSWORD_LENGTH) {
-        return { ok: false, error: `新密码不能超过 ${MAX_PASSWORD_LENGTH} 位` }
+        return { ok: false, code: 'VALIDATION_ERROR', error: `新密码不能超过 ${MAX_PASSWORD_LENGTH} 位` }
       }
       if (nextPassword === currentPassword) {
-        return { ok: false, error: '新密码不能与当前密码相同' }
+        return { ok: false, code: 'VALIDATION_ERROR', error: '新密码不能与当前密码相同' }
       }
 
       const salt = crypto.randomBytes(16).toString('hex')
@@ -278,7 +289,7 @@ export class WebPasswordStore {
         this.file = next
         return { ok: true }
       } catch (error: unknown) {
-        return { ok: false, error: `保存密码失败：${error instanceof Error ? error.message : String(error)}` }
+        return { ok: false, code: 'WRITE_ERROR', error: `保存密码失败：${error instanceof Error ? error.message : String(error)}` }
       }
     })
   }

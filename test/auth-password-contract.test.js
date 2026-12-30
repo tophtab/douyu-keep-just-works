@@ -306,3 +306,53 @@ test('store.verify 异步执行 scrypt 时不会阻塞事件循环定时器', as
     temp.cleanup()
   }
 })
+
+test('store.change 返回结构化错误码以区分密码错误、策略校验、加载失败与写入失败', async () => {
+  const temp = createTempAuthPath()
+  try {
+    const store = new WebPasswordStore({
+      filePath: temp.filePath,
+      initialPassword: 'secret123',
+    })
+
+    const invalidCurrent = await store.change('wrong-pass', 'valid-pass-1')
+    assert.equal(invalidCurrent.ok, false)
+    assert.equal(invalidCurrent.code, 'INVALID_CURRENT_PASSWORD')
+
+    // 即使新密码也过短，当前密码错误仍应优先返回 INVALID_CURRENT_PASSWORD，避免绕过暴力破解限流
+    const invalidCurrentShort = await store.change('wrong-pass', '123')
+    assert.equal(invalidCurrentShort.ok, false)
+    assert.equal(invalidCurrentShort.code, 'INVALID_CURRENT_PASSWORD')
+
+    const tooShort = await store.change('secret123', '123')
+    assert.equal(tooShort.ok, false)
+    assert.equal(tooShort.code, 'VALIDATION_ERROR')
+
+    const tooLong = await store.change('secret123', 'a'.repeat(129))
+    assert.equal(tooLong.ok, false)
+    assert.equal(tooLong.code, 'VALIDATION_ERROR')
+
+    const unchanged = await store.change('secret123', 'secret123')
+    assert.equal(unchanged.ok, false)
+    assert.equal(unchanged.code, 'VALIDATION_ERROR')
+
+    const succeeded = await store.change('secret123', 'valid-new-pass-456')
+    assert.deepEqual(succeeded, { ok: true })
+  } finally {
+    temp.cleanup()
+  }
+
+  const corruptTemp = createTempAuthPath()
+  try {
+    fs.writeFileSync(corruptTemp.filePath, '{invalid-json', 'utf-8')
+    const corruptStore = new WebPasswordStore({
+      filePath: corruptTemp.filePath,
+      initialPassword: 'secret123',
+    })
+    const loadFailed = await corruptStore.change('secret123', 'valid-new-pass-456')
+    assert.equal(loadFailed.ok, false)
+    assert.equal(loadFailed.code, 'LOAD_ERROR')
+  } finally {
+    corruptTemp.cleanup()
+  }
+})

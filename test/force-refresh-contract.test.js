@@ -171,3 +171,134 @@ test('Docker runtime cache force refresh bypasses fresh snapshots without duplic
   assert.equal(duplicateResult.groups[0].name, 'pending-yuba')
   assert.equal(pendingFetches, 1)
 })
+
+test('DockerRuntimeCache.buildFansStatusSnapshot runs gift and double-card fetches concurrently', async () => {
+  let giftSettledAt = 0
+  let firstDoubleCardStartedAt = 0
+  const fans = [
+    { roomId: 101, name: 'room-101', level: 10 },
+    { roomId: 102, name: 'room-102', level: 11 },
+    { roomId: 103, name: 'room-103', level: 12 },
+    { roomId: 104, name: 'room-104', level: 13 },
+  ]
+  const { DockerRuntimeCache } = loadTypeScriptModule('src/docker/runtime-cache.ts', {
+    '../core/api': {
+      getFansList: async () => fans,
+      getGiftStatus: async () => {
+        await new Promise(resolve => setTimeout(resolve, 60))
+        giftSettledAt = Date.now()
+        return { count: 7, expireTime: 123456 }
+      },
+    },
+    '../core/double-card': {
+      checkDoubleCard: async (roomId) => {
+        if (!firstDoubleCardStartedAt) {
+          firstDoubleCardStartedAt = Date.now()
+        }
+        await new Promise(resolve => setTimeout(resolve, 60))
+        return { active: roomId % 2 === 1, expireTime: `exp-${roomId}` }
+      },
+    },
+  })
+
+  const cache = new DockerRuntimeCache()
+  const startedAt = Date.now()
+  const snapshot = await cache.getFansStatus('main-cookie', () => {})
+  const elapsedMs = Date.now() - startedAt
+
+  assert.ok(firstDoubleCardStartedAt > 0, 'checkDoubleCard should have started')
+  assert.ok(giftSettledAt > 0, 'getGiftStatus should have settled')
+  assert.ok(
+    firstDoubleCardStartedAt < giftSettledAt,
+    `expected checkDoubleCard (${firstDoubleCardStartedAt}) to start before getGiftStatus settled (${giftSettledAt})`,
+  )
+  assert.ok(elapsedMs < 110, `expected concurrent fetch under 110ms, got ${elapsedMs}ms`)
+  assert.equal(snapshot.complete, true)
+  assert.equal(snapshot.statusPhase, 'details')
+  assert.deepEqual(snapshot.gift, { count: 7, expireTime: 123456 })
+  assert.deepEqual(snapshot.fans.map(fan => fan.roomId), [101, 102, 103, 104])
+  assert.deepEqual(snapshot.fans.map(fan => fan.doubleActive), [true, false, true, false])
+})
+
+test('DockerRuntimeCache.buildFansStatusSnapshot preserves non-credential gift errors, credential rethrows, and partial double-card fallbacks', async () => {
+  // 1. Non-credential getGiftStatus error + partial double-card failure
+  const nonCredLogs = []
+  const threeFans = [
+    { roomId: 201, name: 'room-201', level: 5 },
+    { roomId: 202, name: 'room-202', level: 6 },
+    { roomId: 203, name: 'room-203', level: 7 },
+  ]
+  const { DockerRuntimeCache: NonCredCache } = loadTypeScriptModule('src/docker/runtime-cache.ts', {
+    '../core/api': {
+      getFansList: async () => threeFans,
+      getGiftStatus: async () => {
+        throw new Error('背包接口暂时超时')
+      },
+    },
+    '../core/double-card': {
+      checkDoubleCard: async (roomId) => {
+        if (roomId === 202) {
+          throw new Error('房间双倍查询超时')
+        }
+        return { active: true, expireTime: `ok-${roomId}` }
+      },
+    },
+  })
+
+  const nonCredCache = new NonCredCache()
+  const nonCredSnapshot = await nonCredCache.getFansStatus('main-cookie', message => nonCredLogs.push(message))
+  assert.deepEqual(nonCredSnapshot.gift, { error: '背包接口暂时超时' })
+  assert.equal(nonCredSnapshot.complete, true)
+  assert.equal(nonCredSnapshot.statusPhase, 'details')
+  assert.deepEqual(nonCredSnapshot.fans.map(fan => ({ roomId: fan.roomId, doubleActive: fan.doubleActive })), [
+    { roomId: 201, doubleActive: true },
+    { roomId: 202, doubleActive: false },
+    { roomId: 203, doubleActive: true },
+  ])
+  assert.ok(nonCredLogs.some(line => line.includes('背包接口暂时超时')))
+  assert.ok(nonCredLogs.some(line => line.includes('房间202双倍状态失败')))
+
+  // 2. Cookie credential getGiftStatus error rethrows immediately, skips queued double-card waves, and does not cache
+  let doubleCardCalls = 0
+  let giftCalls = 0
+  const eightFans = Array.from({ length: 8 }, (_, index) => ({
+    roomId: 300 + index,
+    name: `room-${300 + index}`,
+    level: index + 1,
+  }))
+  const { DockerRuntimeCache: CredCache } = loadTypeScriptModule('src/docker/runtime-cache.ts', {
+    '../core/api': {
+      getFansList: async () => eightFans,
+      getGiftStatus: async () => {
+        giftCalls += 1
+        if (giftCalls === 1) {
+          await new Promise(resolve => setTimeout(resolve, 10))
+          throw new Error('请检查主站 Cookie')
+        }
+        return { count: 1 }
+      },
+    },
+    '../core/double-card': {
+      checkDoubleCard: async () => {
+        doubleCardCalls += 1
+        await new Promise(resolve => setTimeout(resolve, 35))
+        return { active: false }
+      },
+    },
+  })
+
+  const credCache = new CredCache()
+  await assert.rejects(
+    async () => await credCache.getFansStatus('expired-cookie', () => {}),
+    /请检查主站 Cookie/,
+  )
+  // Wait for in-flight wave to settle and confirm queued second wave was skipped
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.ok(doubleCardCalls <= 4, `expected queued waves to be skipped after credential failure, got ${doubleCardCalls} calls`)
+
+  // Confirm failed snapshot was not cached and subsequent call succeeds
+  const recoveredSnapshot = await credCache.getFansStatus('fresh-cookie', () => {})
+  assert.equal(giftCalls, 2)
+  assert.deepEqual(recoveredSnapshot.gift, { count: 1 })
+  assert.equal(recoveredSnapshot.fans.length, 8)
+})

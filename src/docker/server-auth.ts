@@ -11,21 +11,27 @@ export interface AuthHandlers {
   registerProtectedBoundary(app: express.Express, isPublicPagePath: (path: string) => boolean): void
 }
 
-function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+export function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+  const cookies: Record<string, string> = Object.create(null)
   if (!cookieHeader) {
-    return {}
+    return cookies
   }
 
-  return cookieHeader.split(';').reduce((acc, chunk) => {
+  for (const chunk of cookieHeader.split(';')) {
     const [name, ...rest] = chunk.split('=')
     const key = name?.trim()
     if (!key) {
-      return acc
+      continue
     }
 
-    acc[key] = decodeURIComponent(rest.join('=').trim())
-    return acc
-  }, {} as Record<string, string>)
+    try {
+      cookies[key] = decodeURIComponent(rest.join('=').trim())
+    } catch {
+      // 忽略格式错误的 Cookie 条目，且不记录原始 Cookie 内容
+    }
+  }
+
+  return cookies
 }
 
 function serializeCookie(name: string, value: string, options: {

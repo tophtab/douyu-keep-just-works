@@ -104,3 +104,429 @@ test('recordTaskRun scrubs secrets before recording', () => {
   assert.ok(!record.logs[0].includes('abcdefghijklmnop'))
   assert.match(record.logs[0], /\*\*\*/)
 })
+
+const {
+  validatePushChannelConfig,
+  validatePushChannelUrl,
+  validatePushTargetIp,
+} = loadTypeScriptModule('src/docker/config-validation.ts')
+const { createServer } = loadTypeScriptModule('src/docker/server.ts')
+const { normalizeDockerConfig } = loadTypeScriptModule('src/core/config-normalization.ts')
+const { buildConfigWithPartialUpdate } = loadTypeScriptModule('src/docker/config-store.ts')
+
+function withEnv(key, value, fn) {
+  const previous = process.env[key]
+  if (value === undefined) {
+    delete process.env[key]
+  } else {
+    process.env[key] = value
+  }
+  const restore = () => {
+    if (previous === undefined) {
+      delete process.env[key]
+    } else {
+      process.env[key] = previous
+    }
+  }
+  try {
+    const result = fn()
+    if (result && typeof result.then === 'function') {
+      return result.finally(restore)
+    }
+    restore()
+    return result
+  } catch (error) {
+    restore()
+    throw error
+  }
+}
+
+function createPushRouteTestContext() {
+  let config = normalizeDockerConfig({})
+  const calls = {
+    saveTaskConfig: [],
+  }
+  return {
+    calls,
+    context: {
+      passwordStore: {
+        verify: async candidate => candidate === 'secret',
+        hint: () => '',
+        info: () => ({ source: 'file' }),
+        setHint: async () => ({ ok: true, hint: '' }),
+        change: async () => ({ ok: true }),
+      },
+      getConfig: () => config,
+      saveCookie: () => {},
+      saveTaskConfig: async (updates) => {
+        calls.saveTaskConfig.push(updates)
+        config = buildConfigWithPartialUpdate(config, updates)
+        return { config, fans: [] }
+      },
+      syncWithFans: async () => ({ config, fans: [] }),
+      getStatus: () => ({}),
+      getLogs: () => [],
+      clearLogs: () => {},
+      inspectCookieSource: async () => ({}),
+      triggerTask: async () => {},
+      fetchFans: async () => [],
+      fetchFansStatusBase: async () => ({ fans: [], gift: {} }),
+      fetchFansStatusDetails: async () => ({ fans: [], gift: {} }),
+      fetchFansStatus: async () => ({ fans: [], gift: {} }),
+      fetchYubaStatus: async () => ({ groups: [] }),
+      getPushReportSnapshot: () => ({
+        enabled: config.pushReport.enabled,
+        cron: config.pushReport.cron,
+        configured: Boolean(config.pushChannel.enabled && config.pushChannel.baseUrl && config.pushChannel.token),
+        cookie: {
+          ltp0Present: true,
+          mainReady: true,
+          mainMissingKeys: [],
+          yubaReady: true,
+          yubaMissingKeys: [],
+          cookieCount: 1,
+        },
+        channel: {
+          enabled: config.pushChannel.enabled,
+          baseUrl: config.pushChannel.baseUrl,
+          mode: config.pushChannel.mode,
+          tokenSet: Boolean(config.pushChannel.token),
+          tokenPreview: config.pushChannel.token ? '****' : '',
+          source: config.pushChannel.enabled ? 'config' : 'disabled',
+        },
+        tasks: [],
+      }),
+      sendPushTest: async () => ({ ok: true }),
+      sendPushReportNow: async () => ({ ok: true }),
+    },
+  }
+}
+
+async function withPushServer(app, run) {
+  const server = app.listen(0)
+  await new Promise(resolve => server.once('listening', resolve))
+  const address = server.address()
+  assert.ok(address && typeof address === 'object')
+  try {
+    await run(`http://127.0.0.1:${address.port}`)
+  } finally {
+    await new Promise((resolve, reject) => {
+      server.close(error => (error ? reject(error) : resolve()))
+    })
+  }
+}
+
+async function loginForPushTests(baseUrl) {
+  const response = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password: 'secret' }),
+  })
+  assert.equal(response.status, 200)
+  const setCookie = response.headers.get('set-cookie')
+  assert.ok(setCookie)
+  return setCookie.split(';')[0]
+}
+
+test('validatePushChannelUrl accepts public http/https URLs and blocks unsafe destinations', () => {
+  assert.equal(validatePushChannelUrl('https://push.example.com'), null)
+  assert.equal(validatePushChannelUrl('https://push.example.com:8443/gateway'), null)
+  assert.equal(validatePushChannelUrl('http://93.184.216.34:818'), null)
+
+  const alwaysBlocked = [
+    'not-a-url',
+    'file:///etc/passwd',
+    'ftp://push.example.com',
+    'gopher://push.example.com:70/',
+    'https://user:pass@push.example.com',
+    'https://token-only@push.example.com',
+    'http://127.0.0.1:818',
+    'http://127.0.0.2/push',
+    'http://localhost:818',
+    'http://localhost./',
+    'http://api.localhost:818',
+    'http://[::1]:818',
+    'http://[::ffff:127.0.0.1]:818',
+    'http://2130706433/',
+    'http://0x7f000001/',
+    'http://0.0.0.0:818',
+    'http://[::]:818',
+    'http://[::ffff:0.0.0.0]/',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://[fe80::1]:818',
+    'http://[::ffff:169.254.169.254]/',
+  ]
+
+  for (const url of alwaysBlocked) {
+    assert.ok(validatePushChannelUrl(url), `expected ${url} to be blocked`)
+  }
+})
+
+test('MAGICPUSH_ALLOW_PRIVATE_HOSTS opts in to RFC 1918 private LAN while always blocking loopback and metadata', () => {
+  const privateUrls = [
+    'http://10.0.0.5:818',
+    'http://172.16.10.2:818',
+    'http://192.168.1.50:818',
+    'http://[::ffff:192.168.1.50]:818',
+    'http://[fd00::10]:818',
+  ]
+
+  withEnv('MAGICPUSH_ALLOW_PRIVATE_HOSTS', undefined, () => {
+    for (const url of privateUrls) {
+      assert.match(validatePushChannelUrl(url), /内网私有地址/)
+    }
+  })
+
+  withEnv('MAGICPUSH_ALLOW_PRIVATE_HOSTS', 'true', () => {
+    for (const url of privateUrls) {
+      assert.equal(validatePushChannelUrl(url), null, `expected ${url} to be allowed with opt-in`)
+    }
+    // Always blocked even with opt-in enabled
+    assert.ok(validatePushChannelUrl('http://127.0.0.1:818'))
+    assert.ok(validatePushChannelUrl('http://localhost:818'))
+    assert.ok(validatePushChannelUrl('http://[::1]:818'))
+    assert.ok(validatePushChannelUrl('http://0.0.0.0:818'))
+    assert.ok(validatePushChannelUrl('http://169.254.169.254/latest/meta-data/'))
+    assert.ok(validatePushChannelUrl('http://[fe80::1]/'))
+    assert.ok(validatePushChannelUrl('https://user:pass@192.168.1.50:818'))
+    assert.ok(validatePushChannelUrl('file:///etc/passwd'))
+    assert.ok(validatePushTargetIp('fe80::1%eth0'))
+  })
+})
+
+test('validatePushChannelConfig allows empty baseUrl when disabled and rejects it when enabled', () => {
+  assert.equal(validatePushChannelConfig({ enabled: false, baseUrl: '', token: '', mode: 'card' }), null)
+  assert.equal(validatePushChannelConfig({ enabled: false, baseUrl: '   ', token: '', mode: 'text' }), null)
+  assert.match(validatePushChannelConfig({ enabled: true, baseUrl: '', token: 'tok', mode: 'card' }), /不能为空/)
+  // Unsafe non-empty URLs are still rejected even when disabled
+  assert.ok(validatePushChannelConfig({ enabled: false, baseUrl: 'http://127.0.0.1:818', token: '', mode: 'card' }))
+})
+
+test('POST /api/push-report/channel and POST /api/config enforce push URL validation', async () => {
+  const { calls, context } = createPushRouteTestContext()
+
+  await withPushServer(createServer(context), async (baseUrl) => {
+    const cookie = await loginForPushTests(baseUrl)
+    const headers = { 'Content-Type': 'application/json', Cookie: cookie }
+
+    // Blocked destination on /api/push-report/channel
+    const blockedChannel = await fetch(`${baseUrl}/api/push-report/channel`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ enabled: true, baseUrl: 'http://169.254.169.254/latest/meta-data/', token: 'tok' }),
+    })
+    assert.equal(blockedChannel.status, 400)
+    assert.equal(calls.saveTaskConfig.length, 0)
+
+    // Blocked destination on /api/config
+    const blockedConfig = await fetch(`${baseUrl}/api/config`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        pushChannel: { enabled: true, baseUrl: 'http://127.0.0.1:818', token: 'tok', mode: 'card' },
+      }),
+    })
+    assert.equal(blockedConfig.status, 400)
+    assert.equal(calls.saveTaskConfig.length, 0)
+
+    // Disabled channel with empty baseUrl is allowed on both routes
+    const disabledChannel = await fetch(`${baseUrl}/api/push-report/channel`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ enabled: false, baseUrl: '' }),
+    })
+    assert.equal(disabledChannel.status, 200)
+
+    const disabledConfig = await fetch(`${baseUrl}/api/config`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        pushChannel: { enabled: false, baseUrl: '', token: '', mode: 'card' },
+      }),
+    })
+    assert.equal(disabledConfig.status, 200)
+
+    // Valid public HTTPS URL succeeds on both routes
+    const validChannel = await fetch(`${baseUrl}/api/push-report/channel`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ enabled: true, baseUrl: 'https://push.example.com', token: 'tok', mode: 'card' }),
+    })
+    assert.equal(validChannel.status, 200)
+
+    const validConfig = await fetch(`${baseUrl}/api/config`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        pushChannel: { enabled: true, baseUrl: 'https://push.example.com', token: 'tok', mode: 'text' },
+      }),
+    })
+    assert.equal(validConfig.status, 200)
+
+    // Private LAN host respects MAGICPUSH_ALLOW_PRIVATE_HOSTS
+    await withEnv('MAGICPUSH_ALLOW_PRIVATE_HOSTS', undefined, async () => {
+      const rejectedPrivate = await fetch(`${baseUrl}/api/push-report/channel`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ enabled: true, baseUrl: 'http://192.168.1.50:818', token: 'tok' }),
+      })
+      assert.equal(rejectedPrivate.status, 400)
+    })
+
+    await withEnv('MAGICPUSH_ALLOW_PRIVATE_HOSTS', '1', async () => {
+      const allowedPrivate = await fetch(`${baseUrl}/api/push-report/channel`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ enabled: true, baseUrl: 'http://192.168.1.50:818', token: 'tok' }),
+      })
+      assert.equal(allowedPrivate.status, 200)
+    })
+  })
+})
+
+test('runtime-notify validates DNS-resolved IPs, disables redirects, and sanitizes upstream errors', async () => {
+  const axiosCalls = []
+  let nextAxiosBehavior = async () => ({ data: { success: true } })
+  let nextDnsRecords = [{ address: '93.184.216.34', family: 4 }]
+
+  const notify = loadTypeScriptModule('src/docker/runtime-notify.ts', {
+    'node:dns': {
+      promises: {
+        lookup: async () => nextDnsRecords,
+      },
+    },
+    'axios': {
+      post: async (url, body, config) => {
+        axiosCalls.push({ url, body, config })
+        return await nextAxiosBehavior(url, body, config)
+      },
+    },
+  })
+
+  // 1. Valid HTTPS MagicPush URL resolving to a public IP succeeds and passes maxRedirects: 0 + pinned lookup
+  notify.setPushChannelConfig({
+    enabled: true,
+    baseUrl: 'https://push.example.com',
+    token: 'secret-push-token-999',
+    mode: 'card',
+  })
+  const okCard = await notify.sendCard({
+    title: 'Test Card',
+    elements: [{ tag: 'markdown', content: 'hello' }],
+    fallbackText: 'hello',
+  })
+  assert.deepEqual(okCard, { ok: true })
+  assert.equal(axiosCalls.length, 1)
+  assert.equal(axiosCalls[0].config.maxRedirects, 0)
+  assert.equal(typeof axiosCalls[0].config.lookup, 'function')
+
+  // Verify text mode also succeeds and sets maxRedirects: 0
+  notify.setPushChannelConfig({
+    enabled: true,
+    baseUrl: 'https://push.example.com',
+    token: 'secret-push-token-999',
+    mode: 'text',
+  })
+  const okText = await notify.sendCard({
+    title: 'Test Text',
+    elements: [{ tag: 'markdown', content: 'hello' }],
+    fallbackText: 'hello',
+  })
+  assert.deepEqual(okText, { ok: true })
+  assert.equal(axiosCalls.length, 2)
+  assert.equal(axiosCalls[1].config.maxRedirects, 0)
+
+  // 2. DNS resolving to loopback or cloud metadata aborts before axios.post
+  nextDnsRecords = [
+    { address: '93.184.216.34', family: 4 },
+    { address: '169.254.169.254', family: 4 },
+  ]
+  const blockedDns = await notify.sendCard({
+    title: 'Blocked DNS',
+    elements: [{ tag: 'markdown', content: 'hello' }],
+    fallbackText: 'hello',
+  })
+  assert.equal(blockedDns.ok, false)
+  assert.match(blockedDns.error, /169\.254\.0\.0\/16/)
+  assert.equal(axiosCalls.length, 2, 'axios.post must not be called when DNS resolves to a blocked IP')
+
+  // 3. DNS resolving to private RFC 1918 IP respects MAGICPUSH_ALLOW_PRIVATE_HOSTS
+  nextDnsRecords = [{ address: '192.168.1.50', family: 4 }]
+  await withEnv('MAGICPUSH_ALLOW_PRIVATE_HOSTS', undefined, async () => {
+    const blockedPrivateDns = await notify.sendCard({
+      title: 'Blocked Private DNS',
+      elements: [{ tag: 'markdown', content: 'hello' }],
+      fallbackText: 'hello',
+    })
+    assert.equal(blockedPrivateDns.ok, false)
+    assert.match(blockedPrivateDns.error, /内网私有地址/)
+    assert.equal(axiosCalls.length, 2)
+  })
+
+  await withEnv('MAGICPUSH_ALLOW_PRIVATE_HOSTS', 'true', async () => {
+    const allowedPrivateDns = await notify.sendCard({
+      title: 'Allowed Private DNS',
+      elements: [{ tag: 'markdown', content: 'hello' }],
+      fallbackText: 'hello',
+    })
+    assert.deepEqual(allowedPrivateDns, { ok: true })
+    assert.equal(axiosCalls.length, 3)
+  })
+
+  // 4. Redirect responses are rejected immediately without fallback retry or leaking Location
+  nextDnsRecords = [{ address: '93.184.216.34', family: 4 }]
+  notify.setPushChannelConfig({
+    enabled: true,
+    baseUrl: 'https://push.example.com',
+    token: 'secret-push-token-999',
+    mode: 'card',
+  })
+  nextAxiosBehavior = async () => {
+    const error = new Error('Maximum number of redirects exceeded -> http://169.254.169.254/latest/meta-data/')
+    error.code = 'ERR_FR_TOO_MANY_REDIRECTS'
+    error.response = { status: 302, headers: { location: 'http://169.254.169.254/latest/meta-data/' } }
+    throw error
+  }
+  const redirectResult = await notify.sendCard({
+    title: 'Redirect Test',
+    elements: [{ tag: 'markdown', content: 'hello' }],
+    fallbackText: 'hello',
+  })
+  assert.equal(redirectResult.ok, false)
+  assert.match(redirectResult.error, /重定向/)
+  assert.equal(redirectResult.error.includes('169.254.169.254'), false)
+  assert.equal(axiosCalls.length, 4, 'redirect must abort immediately without fallback request')
+
+  // 5. Upstream HTTP errors and business failures are sanitized (no token or raw internal body leaked)
+  notify.setPushChannelConfig({
+    enabled: true,
+    baseUrl: 'https://push.example.com',
+    token: 'secret-push-token-999',
+    mode: 'text',
+  })
+  nextAxiosBehavior = async () => {
+    const error = new Error('Request failed for https://push.example.com/api/push/secret-push-token-999')
+    error.response = { status: 500, data: '<html>internal secret-push-token-999 stack trace</html>' }
+    throw error
+  }
+  const upstreamErrorResult = await notify.sendCard({
+    title: 'Upstream Error',
+    elements: [{ tag: 'markdown', content: 'hello' }],
+    fallbackText: 'hello',
+  })
+  assert.equal(upstreamErrorResult.ok, false)
+  assert.equal(upstreamErrorResult.error, '推送网关返回 HTTP 500')
+  assert.equal(upstreamErrorResult.error.includes('secret-push-token-999'), false)
+
+  nextAxiosBehavior = async () => ({
+    data: { success: false, message: 'invalid token=secret-push-token-999\ninternal detail' },
+  })
+  const businessErrorResult = await notify.sendCard({
+    title: 'Business Error',
+    elements: [{ tag: 'markdown', content: 'hello' }],
+    fallbackText: 'hello',
+  })
+  assert.equal(businessErrorResult.ok, false)
+  assert.equal(businessErrorResult.error.includes('secret-push-token-999'), false)
+  assert.equal(businessErrorResult.error.includes('\n'), false)
+})

@@ -1,6 +1,7 @@
 import type express from 'express'
 import type { DockerConfig } from '../core/types'
 import type { DockerConfigUpdate } from './config-store'
+import { validatePushChannelConfig } from './config-validation'
 import { getNextCronRuns, validateCronExpression } from './cron'
 import { sendJsonOk, sendJsonResult } from './server-route-utils'
 import type { AppContext } from './server-types'
@@ -26,7 +27,7 @@ function summarizeConfig(config: DockerConfig | null) {
   }
 }
 
-function validateConfigPayload(payload: DockerConfigUpdate): string | null {
+function validateConfigPayload(payload: DockerConfigUpdate, currentConfig?: DockerConfig | null): string | null {
   for (const type of TASK_TYPES) {
     const taskConfig = payload[type]
     if (!taskConfig) {
@@ -42,6 +43,14 @@ function validateConfigPayload(payload: DockerConfigUpdate): string | null {
   }
   if (payload.ui && typeof payload.ui !== 'object') {
     return 'ui 配置无效'
+  }
+  if (payload.pushChannel !== undefined) {
+    const pushChannelError = validatePushChannelConfig(payload.pushChannel, {
+      defaultEnabled: currentConfig?.pushChannel?.enabled ?? false,
+    })
+    if (pushChannelError) {
+      return pushChannelError
+    }
   }
   return null
 }
@@ -87,7 +96,7 @@ export function registerConfigRoutes(app: express.Express, ctx: AppContext): voi
 
   app.post('/api/config', async (req, res) => {
     const payload = req.body as DockerConfigUpdate
-    const validationError = validateConfigPayload(payload)
+    const validationError = validateConfigPayload(payload, ctx.getConfig())
     if (validationError) {
       return res.status(400).json({ error: validationError })
     }

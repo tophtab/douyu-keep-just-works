@@ -5,6 +5,19 @@ All notable changes to this project are documented here.
 This project follows a simple Keep a Changelog-style format and uses semantic
 version numbers. Docker release tags use the full version, such as `2.1.0`.
 
+## 3.15.1 - 2026-12-31
+
+### 变更
+
+- 性能优化：为斗鱼核心接口与扫码登录请求补充超时（默认 10 秒、通行证接口 15 秒），避免请求无限挂起；任务运行历史改为异步队列落盘。
+- 性能优化：送礼类任务按需获取并复用粉丝牌快照，仅在实际送出礼物后计算亲密度增量；双倍任务上限探测优先使用观看历史、无候选时再查关注列表，减少网络请求。
+- WebUI 性能与请求协调：合并页面初始加载请求并去除重复的 `/api/config` 拉取，非 Cookie 设置变更不再触发登录态检查；日志列表使用稳定 key 与 `content-visibility`、仅格式化增量日志并分块渲染历史日志；优化调度时间选择器与 cron 预览防抖，抽取共享上海时区格式化与值转换工具并清理死代码。
+
+### 修复
+
+- 推送仅在卡片被渠道拒绝（HTTP 400/413/422 或 `success:false`）时回退文本格式重试；超时、网络异常及服务端 5xx 错误直接短路返回，避免兜底重发导致重复推送。
+- 手动触发任务的单次结果推送改为后台异步发送，不再占用任务运行锁等待推送完成。
+
 ## 3.15.0 - 2026-12-30
 
 ### 新增

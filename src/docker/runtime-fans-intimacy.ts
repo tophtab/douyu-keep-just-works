@@ -29,6 +29,21 @@ function parseIntimacy(raw: string): { current: number, threshold: number } {
   }
 }
 
+export function buildIntimacySnapshot(fans: Fans[]): IntimacySnapshot {
+  const snapshot: IntimacySnapshot = {}
+  for (const fan of fans) {
+    const { current, threshold } = parseIntimacy(fan.intimacy)
+    snapshot[String(fan.roomId)] = {
+      name: fan.name,
+      level: fan.level,
+      current,
+      threshold,
+      today: Number(fan.today) || 0,
+    }
+  }
+  return snapshot
+}
+
 /**
  * 读取粉丝牌列表并转成快照。失败返回 null —— 亲密度只是附加信息，
  * 读不到不能影响任务本身。
@@ -36,18 +51,7 @@ function parseIntimacy(raw: string): { current: number, threshold: number } {
 export async function snapshotIntimacy(cookie: string): Promise<IntimacySnapshot | null> {
   try {
     const fans: Fans[] = await getFansList(cookie)
-    const snapshot: IntimacySnapshot = {}
-    for (const fan of fans) {
-      const { current, threshold } = parseIntimacy(fan.intimacy)
-      snapshot[String(fan.roomId)] = {
-        name: fan.name,
-        level: fan.level,
-        current,
-        threshold,
-        today: Number(fan.today) || 0,
-      }
-    }
-    return snapshot
+    return buildIntimacySnapshot(fans)
   } catch {
     return null
   }

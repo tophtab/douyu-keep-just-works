@@ -76,6 +76,11 @@ export function formatShanghaiTime(value: number): string {
   }).format(new Date(value)).replace(/\//g, '-')
 }
 
+export interface GiftSendHooks {
+  onBeforeSend?: () => Promise<void> | void
+  onGiftSent?: (count: number) => void
+}
+
 export async function sendGifts(options: {
   jobs: GiftSendJobs
   cookie: string
@@ -85,7 +90,9 @@ export async function sendGifts(options: {
   resolveDid?: RoomDidResolver
   /** 上限感知分配时传 false：失败数量不转给下一个房间，避免把下一个房间推过上限 */
   carryFailedCounts?: boolean
-}): Promise<void> {
+  onBeforeSend?: () => Promise<void> | void
+  onGiftSent?: (count: number) => void
+}): Promise<number> {
   const {
     jobs,
     cookie,
@@ -94,16 +101,20 @@ export async function sendGifts(options: {
     completionLabel = '任务',
     resolveDid: providedResolveDid,
     carryFailedCounts = true,
+    onBeforeSend,
+    onGiftSent,
   } = options
   let args: SendGiftRequestArgs
   try {
     args = parseDyAndSidFromCookie(cookie)
   } catch (error: unknown) {
     log(`获取参数失败: ${errorMessage(error)}`)
-    return
+    return 0
   }
 
   let failedNumber = 0
+  let sentCount = 0
+  let beforeSendInvoked = false
   const resolveDid = providedResolveDid || createRoomDidResolver(cookie)
   const sendJobs = Object.values(jobs).filter(item => item.count !== 0)
   for (const [index, item] of sendJobs.entries()) {
@@ -112,7 +123,13 @@ export async function sendGifts(options: {
       log(`即将赠送${item.roomId}房间${item.count}个${giftLabel}`)
       const did = await resolveDid(item.roomId)
       args.did = did
+      if (!beforeSendInvoked) {
+        beforeSendInvoked = true
+        await onBeforeSend?.()
+      }
       await sendGift(args, item, cookie)
+      sentCount += item.count
+      onGiftSent?.(item.count)
       failedNumber = 0
       log(`赠送${item.roomId}房间${item.count}个${giftLabel}成功`)
     } catch (error) {
@@ -133,4 +150,5 @@ export async function sendGifts(options: {
   } else {
     log(`${completionLabel}执行完毕`)
   }
+  return sentCount
 }

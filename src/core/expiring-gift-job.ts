@@ -3,9 +3,15 @@ import { errorMessage } from './errors'
 import { computeGiftCountOfNumber, computeGiftCountOfProportion } from './gift'
 import { applyGiftIdToSendJobs, buildGiftSendGroups, countPositiveGiftTargets, getEarliestPositiveGiftExpireTime, selectExpiringGiftCandidates } from './gift-task'
 import { createRoomDidResolver, formatShanghaiTime, loadBackpackStatus, sendGifts } from './job-gift-utils'
+import type { GiftSendHooks } from './job-gift-utils'
 import type { ExpiringGiftConfig, GiftSendJobs, Logger } from './types'
 
-export async function executeExpiringGiftJob(config: ExpiringGiftConfig, cookie: string, log: Logger): Promise<void> {
+export async function executeExpiringGiftJob(
+  config: ExpiringGiftConfig,
+  cookie: string,
+  log: Logger,
+  options?: GiftSendHooks,
+): Promise<void> {
   log('开始执行临期任务')
   if (!Object.keys(config.roomAllocations).length) {
     log('临期任务未配置赠送房间，跳过本次任务')
@@ -75,6 +81,15 @@ export async function executeExpiringGiftJob(config: ExpiringGiftConfig, cookie:
 
     const targetCount = countPositiveGiftTargets(jobs)
     log(`已达到临期阈值，准备向 ${targetCount} 个房间释放 ${group.giftCount} 个临期${giftLabel}`)
-    await sendGifts({ jobs, cookie, log, giftLabel, completionLabel: `${giftLabel}临期赠送`, resolveDid })
+    await sendGifts({
+      jobs,
+      cookie,
+      log,
+      giftLabel,
+      completionLabel: `${giftLabel}临期赠送`,
+      resolveDid,
+      onBeforeSend: options?.onBeforeSend,
+      onGiftSent: options?.onGiftSent,
+    })
   }
 }

@@ -371,3 +371,161 @@ test('a zero-count plan skips gift sending', async () => {
   assert.equal(sendCalls, 0)
   assert.ok(logs.some(message => message.includes('本轮无可赠送数量')))
 })
+
+test('scanFanCapSnapshot and fetchRoomGainMultipliers start in parallel and replay multiplier logs after cap logs', async () => {
+  reset()
+  let scanStarted = false
+  let multipliersStarted = false
+  let releaseScan
+  let releaseMultipliers
+  let notifyBothStarted
+  const bothStarted = new Promise((resolve) => {
+    notifyBothStarted = resolve
+  })
+  const scanGate = new Promise((resolve) => {
+    releaseScan = resolve
+  })
+  const multipliersGate = new Promise((resolve) => {
+    releaseMultipliers = resolve
+  })
+  scanFanCapSnapshot = async (options) => {
+    scanStarted = true
+    if (scanStarted && multipliersStarted) {
+      notifyBothStarted()
+    }
+    await scanGate
+    options.log('cap-snapshot-log')
+    return { caps: { 1001: 100 }, today: { 1001: 0 } }
+  }
+  fetchRoomGainMultipliers = async (_cookie, _roomIds, log) => {
+    multipliersStarted = true
+    log?.('multiplier-buffered-log')
+    if (scanStarted && multipliersStarted) {
+      notifyBothStarted()
+    }
+    await multipliersGate
+    return { 1001: 2 }
+  }
+  const logs = []
+
+  const execution = JOB.executeDoubleCardJob(createConfig([1001]), 'cookie', message => logs.push(message))
+  await bothStarted
+  assert.equal(scanStarted, true)
+  assert.equal(multipliersStarted, true)
+  assert.equal(logs.includes('multiplier-buffered-log'), false)
+
+  releaseMultipliers()
+  releaseScan()
+  await execution
+
+  const capLogIndex = logs.indexOf('cap-snapshot-log')
+  const multiplierLogIndex = logs.indexOf('multiplier-buffered-log')
+  assert.ok(capLogIndex >= 0)
+  assert.ok(multiplierLogIndex > capLogIndex)
+})
+
+test('null capSnapshot discards multiplier results, buffered logs, and unexpected multiplier rejections', async () => {
+  reset()
+  let sentOptions
+  scanFanCapSnapshot = async () => null
+  fetchRoomGainMultipliers = async (_cookie, _roomIds, log) => {
+    log?.('multiplier-should-be-discarded')
+    throw new Error('unexpected multiplier boom')
+  }
+  sendGifts = async (options) => {
+    sentOptions = options
+    return 2
+  }
+  const logs = []
+
+  await JOB.executeDoubleCardJob(createConfig([1001, 1002]), 'cookie', message => logs.push(message))
+
+  assert.equal(logs.includes('multiplier-should-be-discarded'), false)
+  assert.ok(logs.includes('亲密度上限或倍率数据不可用，本次按原有逻辑分配'))
+  assert.deepEqual(Object.keys(sentOptions.jobs).sort(), ['1001', '1002'])
+})
+
+test('skipped limited-time groups do not trigger refreshFanCapToday', async () => {
+  reset()
+  let refreshCalls = 0
+  let groupCall = 0
+  loadBackpackStatus = async () => ({
+    totalRows: 3,
+    glowStickCount: 0,
+    rows: [
+      { giftId: 268, name: '礼物一', count: 1, intimacy: 1, expireTime: 1000 },
+      { giftId: 999, name: '礼物二', count: 1, intimacy: 1, expireTime: 2000 },
+      { giftId: 888, name: '礼物三', count: 1, intimacy: 1, expireTime: 3000 },
+    ],
+  })
+  scanFanCapSnapshot = async () => ({ caps: { 1001: 100 }, today: { 1001: 0 } })
+  fetchRoomGainMultipliers = async () => ({ 1001: 1 })
+  refreshFanCapToday = async (options) => {
+    refreshCalls += 1
+    return options.snapshot
+  }
+  allocateGiftCountsByCapacity = () => {
+    groupCall += 1
+    if (groupCall === 1) {
+      return {
+        jobs: {},
+        capacityAware: true,
+        clippedRoomIds: [],
+        fullRoomIds: ['1001'],
+        droppedCount: 1,
+        allFull: true,
+      }
+    }
+    if (groupCall === 2) {
+      return {
+        jobs: { 1001: { roomId: 1001, giftId: 999, count: 0 } },
+        capacityAware: true,
+        clippedRoomIds: [],
+        fullRoomIds: [],
+        droppedCount: 1,
+        allFull: false,
+      }
+    }
+    return {
+      jobs: { 1001: { roomId: 1001, giftId: 888, count: 1 } },
+      capacityAware: true,
+      clippedRoomIds: [],
+      fullRoomIds: [],
+      droppedCount: 0,
+      allFull: false,
+    }
+  }
+  sendGifts = async () => 0
+
+  await JOB.executeDoubleCardJob(createConfig([1001], { giftScope: 'limitedTime' }), 'cookie', () => {})
+
+  assert.equal(refreshCalls, 0)
+})
+
+test('executeDoubleCardJob forwards loadFansList and gift send hooks', async () => {
+  reset()
+  let receivedLoadFansList
+  let receivedSendHooks
+  const loadFansList = async () => []
+  const onBeforeSend = async () => {}
+  const onGiftSent = () => {}
+  scanFanCapSnapshot = async (options) => {
+    receivedLoadFansList = options.loadFansList
+    return { caps: { 1001: 100 }, today: { 1001: 0 } }
+  }
+  fetchRoomGainMultipliers = async () => ({ 1001: 1 })
+  sendGifts = async (options) => {
+    receivedSendHooks = { onBeforeSend: options.onBeforeSend, onGiftSent: options.onGiftSent }
+    return 2
+  }
+
+  await JOB.executeDoubleCardJob(createConfig([1001]), 'cookie', () => {}, {
+    loadFansList,
+    onBeforeSend,
+    onGiftSent,
+  })
+
+  assert.equal(receivedLoadFansList, loadFansList)
+  assert.equal(receivedSendHooks.onBeforeSend, onBeforeSend)
+  assert.equal(receivedSendHooks.onGiftSent, onGiftSent)
+})

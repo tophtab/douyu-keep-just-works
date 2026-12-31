@@ -6,7 +6,7 @@ export default defineConfig({
   build: {
     emptyOutDir: false,
     outDir: '../../../build/docker/docker/webui',
-    rollupOptions: {
+    rolldownOptions: {
       input: 'index.html',
     },
   },

@@ -7,7 +7,7 @@ import { requestJson } from './request'
 import { getErrorMessage, isHttpUnauthorized } from './task-shared'
 import { showToast } from './toast'
 
-type FansResourceKey = 'fansSync' | 'fansList' | 'fansStatus'
+type FansResourceKey = 'fansList' | 'fansStatus'
 
 export interface ManagedFansResponse {
   config?: DockerConfig
@@ -31,7 +31,6 @@ export const fansStatusDetailsLoaded = ref(false)
 export const giftStatus = ref<GiftStatus | null>(null)
 
 const resourceRequests: Record<FansResourceKey, ResourceRequest> = {
-  fansSync: createResourceRequest(),
   fansList: createResourceRequest(),
   fansStatus: createResourceRequest(),
 }
@@ -155,7 +154,7 @@ function applyFansStatusDetails(data: FansStatusResponse): void {
 }
 
 export function clearFansCookieBackedData(): void {
-  invalidateResourceRequests(['fansSync', 'fansList', 'fansStatus'])
+  invalidateResourceRequests(['fansList', 'fansStatus'])
   managed.value = null
   fansStatus.value = []
   giftStatus.value = null
@@ -167,60 +166,6 @@ export function clearFansCookieBackedData(): void {
   fansStatusError.value = ''
   managedLoading.value = false
   fansListLoaded.value = false
-}
-
-export function invalidateFansResources(): void {
-  invalidateResourceRequests(['fansSync', 'fansList', 'fansStatus'])
-}
-
-export async function syncFans(showSuccessToast = false): Promise<unknown> {
-  const config = getRawConfig()
-  const resource = getResourceRequest('fansSync')
-  if (!hasCookieSourceConfigured(config)) {
-    invalidateFansResources()
-    managedLoading.value = false
-    fansStatusLoading.value = false
-    fansStatusDetailsLoading.value = false
-    if (showSuccessToast) {
-      showToast('请先保存 Cookie', false)
-    }
-    return false
-  }
-
-  return runTrackedResourceRequest(resource, ({ isCurrent }) => {
-    managedLoading.value = true
-    fansListError.value = ''
-
-    return requestJson<ManagedFansResponse>('/api/fans/reconcile', {
-      method: 'POST',
-    }).then((data) => {
-      if (!isCurrent()) {
-        return undefined
-      }
-      applyManagedFansResponse(data, { updateFans: true })
-      managedLoading.value = false
-      fansListLoaded.value = true
-      markResourceLoaded('fansList')
-      invalidateResourceRequest('fansStatus')
-      if (showSuccessToast) {
-        showToast('粉丝牌与任务配置已同步', true)
-      }
-      return true
-    }).catch((error: unknown) => {
-      if (!isCurrent()) {
-        return undefined
-      }
-      if (isHttpUnauthorized(error)) {
-        return undefined
-      }
-      managedLoading.value = false
-      fansListError.value = getErrorMessage(error)
-      if (showSuccessToast) {
-        showToast('同步粉丝牌失败，请查看页面提示', false)
-      }
-      return false
-    })
-  })
 }
 
 export async function loadFansList(showSuccessToast = false, forceRefresh = false): Promise<unknown> {

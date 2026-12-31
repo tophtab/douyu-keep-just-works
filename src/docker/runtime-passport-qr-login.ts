@@ -30,7 +30,7 @@ interface PassportQrLoginDeps {
     passportCookie: string
     mainCookie: string
     yubaCookie?: string
-  }) => DockerConfig
+  }) => Promise<DockerConfig> | DockerConfig
 }
 
 function isTerminalPassportQrStatus(status: PassportQrLoginStatus): boolean {
@@ -236,7 +236,7 @@ export class DockerPassportQrLoginService {
       return
     }
     session.mainCookie = mainResult.refreshedCookie
-    this.deps.persistCookieSnapshot({
+    await this.deps.persistCookieSnapshot({
       passportCookie: session.passportCookie,
       mainCookie: session.mainCookie,
     })
@@ -260,7 +260,7 @@ export class DockerPassportQrLoginService {
         return
       }
       session.yubaCookie = yubaResult.yubaCookie
-      this.deps.persistCookieSnapshot({
+      await this.deps.persistCookieSnapshot({
         passportCookie: session.passportCookie,
         mainCookie: session.mainCookie,
         yubaCookie: session.yubaCookie,

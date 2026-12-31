@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 import axios from 'axios'
-import { DOUYU_USER_AGENT, getCookieValue, parseCookieRecord } from './api'
+import { DOUYU_USER_AGENT, PASSPORT_HTTP_TIMEOUT_MS, getCookieValue, parseCookieRecord, withHttpTimeout } from './api'
 import { readFiniteNumber, readTrimmedString } from './value-coercion'
 
 const SAFE_AUTH_URL = 'https://passport.douyu.com/lapi/passport/iframe/safeAuth'
@@ -293,7 +293,7 @@ export async function generateDouyuPassportQrChallenge(now = Date.now(), current
   formData.set('isMultiAccount', '0')
   const cookie = currentPassportCookie.trim()
 
-  const { data } = await axios.post(PASSPORT_QR_GENERATE_URL, formData.toString(), {
+  const { data } = await axios.post(PASSPORT_QR_GENERATE_URL, formData.toString(), withHttpTimeout({
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
       'X-Requested-With': 'XMLHttpRequest',
@@ -301,7 +301,7 @@ export async function generateDouyuPassportQrChallenge(now = Date.now(), current
       'Referer': PASSPORT_LOGIN_REFERER,
       ...(cookie ? { Cookie: cookie } : {}),
     },
-  })
+  }, PASSPORT_HTTP_TIMEOUT_MS))
 
   const body = isRecord(data) ? data : {}
   const errorCode = readFiniteNumber(body.error)
@@ -327,7 +327,7 @@ export async function pollDouyuPassportQrAuth(code: string, currentPassportCooki
     throw new Error('扫码登录缺少二维码编号')
   }
 
-  const response = await axios.get(PASSPORT_QR_AUTH_URL, {
+  const response = await axios.get(PASSPORT_QR_AUTH_URL, withHttpTimeout({
     headers: {
       'Cookie': currentPassportCookie,
       'X-Requested-With': 'XMLHttpRequest',
@@ -339,7 +339,7 @@ export async function pollDouyuPassportQrAuth(code: string, currentPassportCooki
       code: normalizedCode,
     },
     validateStatus: status => status >= 200 && status < 500,
-  })
+  }, PASSPORT_HTTP_TIMEOUT_MS))
 
   const body = isRecord(response.data) ? response.data : {}
   const errorCode = readFiniteNumber(body.error)
@@ -376,14 +376,14 @@ export async function fetchDouyuMainCookiesFromLoginUrl(args: {
 }): Promise<DouyuPassportSafeAuthResult> {
   const loginUrl = normalizePassportMainLoginUrl(args.loginUrl.trim())
 
-  const response = await axios.get(loginUrl, {
+  const response = await axios.get(loginUrl, withHttpTimeout({
     headers: {
       'Cookie': [args.passportCookie, args.mainCookie].filter(Boolean).join('; '),
       'User-Agent': DOUYU_USER_AGENT,
       'Referer': 'https://www.douyu.com/',
     },
     validateStatus: status => status >= 200 && status < 400,
-  })
+  }, PASSPORT_HTTP_TIMEOUT_MS))
 
   const body = getJsonpBodyObject(response.data)
   if (isRecord(body)) {
@@ -416,15 +416,15 @@ export async function fetchDouyuYubaCookiesWithPassport(args: {
     .filter((item): item is string => Boolean(item?.trim()))
     .join('; ')
 
-  const seedResponse = await axios.get(YUBA_MY_GROUPS_URL, {
+  const seedResponse = await axios.get(YUBA_MY_GROUPS_URL, withHttpTimeout({
     headers: {
       'Cookie': mergedCookie,
       'User-Agent': DOUYU_USER_AGENT,
       'Referer': YUBA_MY_GROUPS_URL,
     },
     validateStatus: status => status >= 200 && status < 400,
-  })
-  const leaderboardResponse = await axios.get(YUBA_LEADERBOARD_TOP_URL, {
+  }, PASSPORT_HTTP_TIMEOUT_MS))
+  const leaderboardResponse = await axios.get(YUBA_LEADERBOARD_TOP_URL, withHttpTimeout({
     headers: {
       'Cookie': [mergedCookie, mergeCookieWithAllowedSetCookieHeaders('', readSetCookieHeaders(seedResponse.headers), YUBA_RETURNED_COOKIE_KEYS)]
         .filter((item): item is string => Boolean(item?.trim()))
@@ -433,7 +433,7 @@ export async function fetchDouyuYubaCookiesWithPassport(args: {
       'Referer': YUBA_MY_GROUPS_URL,
     },
     validateStatus: status => status >= 200 && status < 400,
-  })
+  }, PASSPORT_HTTP_TIMEOUT_MS))
   const yubaCookie = [
     readSetCookieHeaders(seedResponse.headers),
     readSetCookieHeaders(leaderboardResponse.headers),
@@ -443,7 +443,7 @@ export async function fetchDouyuYubaCookiesWithPassport(args: {
   )
   const dyDid = getCookieValue(mergedCookie, 'dy_did')
 
-  const safeAuthResponse = await axios.get(SAFE_AUTH_URL, {
+  const safeAuthResponse = await axios.get(SAFE_AUTH_URL, withHttpTimeout({
     headers: {
       'Cookie': [passportCookie, args.mainCookie, yubaCookie]
         .filter((item): item is string => Boolean(item?.trim()))
@@ -460,7 +460,7 @@ export async function fetchDouyuYubaCookiesWithPassport(args: {
     },
     maxRedirects: 0,
     validateStatus: status => status >= 200 && status < 400,
-  })
+  }, PASSPORT_HTTP_TIMEOUT_MS))
 
   let bridgeMainCookie = args.mainCookie
   try {
@@ -474,7 +474,7 @@ export async function fetchDouyuYubaCookiesWithPassport(args: {
     throw new Error('鱼吧 SSO 未返回 authlogin 跳转地址')
   }
   const yubaAuthLoginUrl = normalizeYubaAuthLoginUrl(bridgeLocation)
-  const authResponse = await axios.get(yubaAuthLoginUrl, {
+  const authResponse = await axios.get(yubaAuthLoginUrl, withHttpTimeout({
     headers: {
       'Cookie': [passportCookie, bridgeMainCookie, yubaCookie]
         .filter((item): item is string => Boolean(item?.trim()))
@@ -483,7 +483,7 @@ export async function fetchDouyuYubaCookiesWithPassport(args: {
       'Referer': YUBA_MY_GROUPS_URL,
     },
     validateStatus: status => status >= 200 && status < 400,
-  })
+  }, PASSPORT_HTTP_TIMEOUT_MS))
 
   return mergeYubaCookieWithSetCookieHeaders(yubaCookie, readSetCookieHeaders(authResponse.headers))
 }
@@ -501,7 +501,7 @@ export async function refreshDouyuMainCookiesWithSafeAuth(args: {
   }
 
   const timestamp = String(Date.now())
-  const response = await axios.get(SAFE_AUTH_URL, {
+  const response = await axios.get(SAFE_AUTH_URL, withHttpTimeout({
     headers: {
       'Cookie': `dy_did=${args.dyDid}; LTP0=${args.ltp0}`,
       'User-Agent': DOUYU_USER_AGENT,
@@ -515,7 +515,7 @@ export async function refreshDouyuMainCookiesWithSafeAuth(args: {
       callback: 'axiosJsonpCallback',
     },
     validateStatus: status => status >= 200 && status < 400,
-  })
+  }, PASSPORT_HTTP_TIMEOUT_MS))
 
   return mergeMainCookieWithSetCookieHeaders(args.mainCookie, readSetCookieHeaders(response.headers))
 }

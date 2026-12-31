@@ -530,3 +530,199 @@ test('runtime-notify validates DNS-resolved IPs, disables redirects, and sanitiz
   assert.equal(businessErrorResult.error.includes('secret-push-token-999'), false)
   assert.equal(businessErrorResult.error.includes('\n'), false)
 })
+
+test('sendCard short-circuits transport timeouts, network failures, and 5xx errors to 1 request while keeping fallback for 400/413/422 and success:false', async () => {
+  const axiosCalls = []
+  let nextAxiosBehavior = async () => ({ data: { success: true } })
+
+  const notify = loadTypeScriptModule('src/docker/runtime-notify.ts', {
+    'node:dns': {
+      promises: {
+        lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+      },
+    },
+    'axios': {
+      post: async (url, body, config) => {
+        axiosCalls.push({ url, body, config })
+        return await nextAxiosBehavior(url, body, config)
+      },
+    },
+  })
+
+  notify.setPushChannelConfig({
+    enabled: true,
+    baseUrl: 'https://push.example.com',
+    token: 'secret-token-abc',
+    mode: 'card',
+  })
+
+  const cardPayload = {
+    title: 'Manual Task Card',
+    elements: [{ tag: 'markdown', content: 'full card' }],
+    retryElements: [{ tag: 'markdown', content: 'simplified card' }],
+    fallbackText: 'plain fallback',
+  }
+
+  // 1. ECONNABORTED timeout -> 1 request (down from 3), no retryElements or markdown fallback
+  axiosCalls.length = 0
+  nextAxiosBehavior = async () => {
+    const error = new Error('timeout of 15000ms exceeded')
+    error.code = 'ECONNABORTED'
+    throw error
+  }
+  const timeoutResult = await notify.sendCard(cardPayload)
+  assert.equal(timeoutResult.ok, false)
+  assert.equal(timeoutResult.error, '推送请求超时')
+  assert.equal(axiosCalls.length, 1)
+
+  // 2. Network error (ECONNREFUSED) -> 1 request
+  axiosCalls.length = 0
+  nextAxiosBehavior = async () => {
+    const error = new Error('connect ECONNREFUSED')
+    error.code = 'ECONNREFUSED'
+    throw error
+  }
+  const networkResult = await notify.sendCard(cardPayload)
+  assert.equal(networkResult.ok, false)
+  assert.match(networkResult.error, /ECONNREFUSED/)
+  assert.equal(axiosCalls.length, 1)
+
+  // 3. HTTP 500 -> 1 request
+  axiosCalls.length = 0
+  nextAxiosBehavior = async () => {
+    const error = new Error('Internal Server Error')
+    error.response = { status: 500 }
+    throw error
+  }
+  const serverErrResult = await notify.sendCard(cardPayload)
+  assert.equal(serverErrResult.ok, false)
+  assert.equal(serverErrResult.error, '推送网关返回 HTTP 500')
+  assert.equal(axiosCalls.length, 1)
+
+  // 4. HTTP 400 card rejection -> retries simplified card and falls back to markdown (3 requests total)
+  axiosCalls.length = 0
+  let attempt = 0
+  nextAxiosBehavior = async () => {
+    attempt += 1
+    if (attempt <= 2) {
+      const error = new Error('Bad Request')
+      error.response = { status: 400 }
+      throw error
+    }
+    return { data: { success: true } }
+  }
+  const cardRejectResult = await notify.sendCard(cardPayload)
+  assert.deepEqual(cardRejectResult, { ok: true })
+  assert.equal(axiosCalls.length, 3)
+  assert.equal(axiosCalls[2].body.type, 'markdown')
+
+  // 5. Business rejection (success: false) -> retries simplified card and falls back to markdown
+  axiosCalls.length = 0
+  attempt = 0
+  nextAxiosBehavior = async () => {
+    attempt += 1
+    if (attempt <= 2) {
+      return { data: { success: false, message: 'card schema rejected' } }
+    }
+    return { data: { success: true } }
+  }
+  const businessRejectResult = await notify.sendCard(cardPayload)
+  assert.deepEqual(businessRejectResult, { ok: true })
+  assert.equal(axiosCalls.length, 3)
+  assert.equal(axiosCalls[2].body.type, 'markdown')
+})
+
+test('manual runRuntimeTask releases runTaskWithLock before a pending sendTaskRunCard promise settles', async () => {
+  let resolvePush
+  const pushStarted = new Promise((resolve) => {
+    resolvePush = resolve
+  })
+  let finishPush
+  const pushGate = new Promise((resolve) => {
+    finishPush = resolve
+  })
+  let recordedRecord = null
+
+  const { runRuntimeTask } = loadTypeScriptModule('src/docker/runtime-task-runners.ts', {
+    '../core/job': {
+      executeCollectGiftJob: async (_cookie, log) => {
+        log('collect done')
+      },
+      executeKeepaliveJob: async () => {},
+      executeDoubleCardJob: async () => {},
+      executeExpiringGiftJob: async () => {},
+      executeYubaCheckInJob: async () => {},
+    },
+    './runtime-notify': {
+      recordTaskRun: (args) => {
+        recordedRecord = {
+          type: args.type,
+          label: '领取任务',
+          startedAt: args.startedAt,
+          finishedAt: new Date().toISOString(),
+          ok: args.ok,
+          logs: args.logs,
+        }
+        return recordedRecord
+      },
+      sendTaskRunCard: async () => {
+        resolvePush()
+        return await pushGate
+      },
+    },
+  })
+  const { DockerTaskScheduler } = loadTypeScriptModule('src/docker/runtime-scheduler.ts')
+
+  const logs = []
+  const scheduler = new DockerTaskScheduler({
+    logSystem: msg => logs.push(msg),
+    taskLoggers: {
+      collectGift: msg => logs.push(msg),
+      keepalive: msg => logs.push(msg),
+      doubleCard: msg => logs.push(msg),
+      expiringGift: msg => logs.push(msg),
+      yubaCheckIn: msg => logs.push(msg),
+    },
+    resolveCookieForUrl: () => 'acf_uid=1',
+    refreshCookieSourceAfterFailure: async () => false,
+    runAndInvalidateStatusCache: async (_scope, run) => await run(),
+  })
+
+  const runnerDeps = {
+    taskLoggers: {
+      collectGift: msg => logs.push(msg),
+      keepalive: msg => logs.push(msg),
+      doubleCard: msg => logs.push(msg),
+      expiringGift: msg => logs.push(msg),
+      yubaCheckIn: msg => logs.push(msg),
+    },
+    resolveCookieForUrl: () => 'acf_uid=1',
+    refreshCookieSourceAfterFailure: async () => false,
+    runAndInvalidateStatusCache: async (_scope, run) => await run(),
+    runTaskWithLock: async (type, run, options) => await scheduler.runTaskWithLock(type, run, options),
+  }
+
+  let pushSettled = false
+  pushGate.then(() => {
+    pushSettled = true
+  })
+
+  await scheduler.runTaskWithLock('collectGift', async () => {
+    await runRuntimeTask('collectGift', { enabled: true, cron: '0 0 * * * *' }, runnerDeps, 'manual')
+  }, { onBusy: 'throw', busyMessage: 'busy' })
+
+  await pushStarted
+  assert.ok(recordedRecord, 'task run must be recorded before returning')
+  assert.equal(pushSettled, false, 'runTaskWithLock must complete before slow push finishes')
+
+  // Subsequent trigger must immediately acquire lock while previous push is still pending
+  let secondLockAcquired = false
+  await scheduler.runTaskWithLock('collectGift', async () => {
+    secondLockAcquired = true
+  }, { onBusy: 'throw', busyMessage: 'busy' })
+  assert.equal(secondLockAcquired, true)
+
+  // Resolve pending push cleanly
+  finishPush({ ok: false, error: '推送请求超时' })
+  await new Promise(resolve => setImmediate(resolve))
+})

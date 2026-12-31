@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { makeHeaders } from './api'
+import { makeHeaders, withHttpTimeout } from './api'
 import { errorMessage } from './errors'
 import type { Logger } from './types'
 import { asRecord, readFiniteNumber } from './value-coercion'
@@ -24,10 +24,10 @@ export async function fetchRoomGainMultipliers(
     while (queue.length > 0) {
       const roomId = queue.shift()!
       try {
-        const { data } = await axios.get(ROOM_BUFF_INFO_URL, {
+        const { data } = await axios.get(ROOM_BUFF_INFO_URL, withHttpTimeout({
           params: { rid: roomId },
           headers: makeHeaders(cookie),
-        })
+        }))
         const errorCode = readFiniteNumber(asRecord(data)?.error)
         if (errorCode !== undefined && errorCode !== 0) {
           throw new Error(`接口返回错误码 ${errorCode}`)

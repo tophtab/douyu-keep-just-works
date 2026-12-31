@@ -1,4 +1,5 @@
 import axios from 'axios'
+import type { AxiosRequestConfig } from 'axios'
 import type { BackpackGiftRow, BackpackStatus, Fans, GiftSendJob, GiftStatus, SendGiftRequestArgs } from './types'
 import { readFiniteNumber, readTrimmedString } from './value-coercion'
 
@@ -7,7 +8,19 @@ export const GLOW_STICK_GIFT_ID = 268
 const BACKPACK_REQUIRED_COOKIE_KEYS = ['acf_auth', 'acf_stk']
 export const DEFAULT_BACKPACK_ROOM_IDS = [217331, 557171]
 export const MAX_BACKPACK_FALLBACK_ROOMS = 5
-export const BACKPACK_REQUEST_TIMEOUT_MS = 10000
+export const DEFAULT_HTTP_TIMEOUT_MS = 10000
+export const PASSPORT_HTTP_TIMEOUT_MS = 15000
+export const BACKPACK_REQUEST_TIMEOUT_MS = DEFAULT_HTTP_TIMEOUT_MS
+
+export function withHttpTimeout<T extends AxiosRequestConfig>(
+  config: T,
+  timeout = DEFAULT_HTTP_TIMEOUT_MS,
+): T & { timeout: number } {
+  return {
+    ...config,
+    timeout: config.timeout ?? timeout,
+  }
+}
 
 /** 背包接口返回登录态无效：不要继续遍历兜底房间。 */
 export class BackpackAuthError extends Error {}
@@ -199,10 +212,9 @@ export async function getBackpackStatus(cookie: string, candidateRoomIds: number
 
   for (const endpoint of buildBackpackEndpoints(candidateRoomIds)) {
     try {
-      const { data } = await axios.get(endpoint, {
+      const { data } = await axios.get(endpoint, withHttpTimeout({
         headers: makeHeaders(cookie),
-        timeout: BACKPACK_REQUEST_TIMEOUT_MS,
-      })
+      }, BACKPACK_REQUEST_TIMEOUT_MS))
 
       const dataRecord = isRecord(data) ? data : null
       const errorCode = dataRecord ? readFiniteNumber(dataRecord.error) : undefined
@@ -270,20 +282,20 @@ export async function sendGift(args: SendGiftRequestArgs, job: GiftSendJob, cook
   formData.append('sid', args.sid!)
   formData.append('did', args.did!)
   formData.append('dy', args.dy!)
-  const res = await axios.post('https://www.douyu.com/member/prop/send', formData.toString(), {
+  const res = await axios.post('https://www.douyu.com/member/prop/send', formData.toString(), withHttpTimeout({
     headers: {
       ...makeHeaders(cookie),
       'Content-Type': 'application/x-www-form-urlencoded',
     },
-  })
+  }))
   const data = assertDouyuBusinessSuccess(res.data, `赠送礼物(ID ${job.giftId})`)
   return JSON.stringify(data)
 }
 
 export async function getDid(roomId: string, cookie: string): Promise<string> {
-  const res = await axios.get(`https://www.douyu.com/${roomId}`, {
+  const res = await axios.get(`https://www.douyu.com/${roomId}`, withHttpTimeout({
     headers: makeHeaders(cookie),
-  })
+  }))
   const did1: string | undefined = res.data.match(/owner_uid =(.*?);/)?.[1]?.trim()
   const did2: string | undefined = res.data.match(/owner_uid:(.*?),/)?.[1]?.trim()
   if (did1 !== undefined) {
@@ -296,9 +308,9 @@ export async function getDid(roomId: string, cookie: string): Promise<string> {
 }
 
 export async function getFansList(cookie: string): Promise<Fans[]> {
-  const res = await axios.get('https://www.douyu.com/member/cp/getFansBadgeList', {
+  const res = await axios.get('https://www.douyu.com/member/cp/getFansBadgeList', withHttpTimeout({
     headers: makeHeaders(cookie),
-  })
+  }))
   if (typeof res.data !== 'string') {
     throw new TypeError('获取粉丝牌列表失败，返回数据格式异常')
   }

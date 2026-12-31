@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { withHttpTimeout } from './api'
 import { errorMessage } from './errors'
 import type { DoubleCardInfo } from './types'
 
@@ -24,14 +25,14 @@ export async function checkDoubleCard(roomId: number, cookie: string): Promise<D
   try {
     const { data } = await axios.get(
       `https://www.douyu.com/japi/interact/cdn/pocket/effective?rid=${roomId}`,
-      {
+      withHttpTimeout({
         headers: {
           'Cookie': cookie,
           'User-Agent': USER_AGENT,
           'Referer': 'https://www.douyu.com/',
           'Origin': '*',
         },
-      },
+      }),
     )
     if (data.error === 0 && data.data?.list?.length > 0) {
       const now = Math.floor(Date.now() / 1000)

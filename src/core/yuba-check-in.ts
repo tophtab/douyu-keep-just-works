@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { sleep } from './api'
+import { sleep, withHttpTimeout } from './api'
 import {
   YUBA_HOST,
   YUBA_MAPI_HOST,
@@ -58,30 +58,30 @@ export async function signYubaGroup(groupId: number, curExp: number, cookie: str
     cur_exp: String(Math.max(0, curExp)),
   })
 
-  const { data } = await axios.post(`${YUBA_HOST}/ybapi/topic/sign`, formData.body, {
+  const { data } = await axios.post(`${YUBA_HOST}/ybapi/topic/sign`, formData.body, withHttpTimeout({
     headers: makeYubaHeaders(cookie, `${YUBA_HOST}/discussion/${groupId}/posts`, {
       'Content-Type': formData.contentType,
       'X-CSRF-TOKEN': csrfToken,
     }),
-  })
+  }))
 
   const body = parseYubaBody(data, '鱼吧签到失败，返回数据格式异常')
   return resolveYubaSignResult(body, groupId, 'legacy')
 }
 
 async function signYubaGroupWithDyToken(groupId: number, yubaCookie: string, mainCookie: string): Promise<'signed' | 'already_signed'> {
-  const { data } = await axios.post(`${YUBA_HOST}/ybapi/topic/sign`, `group_id=${encodeURIComponent(String(groupId))}`, {
+  const { data } = await axios.post(`${YUBA_HOST}/ybapi/topic/sign`, `group_id=${encodeURIComponent(String(groupId))}`, withHttpTimeout({
     headers: makeYubaDyTokenHeaders(yubaCookie, mainCookie, `${YUBA_HOST}/group/${groupId}`),
-  })
+  }))
 
   const body = parseYubaBody(data, '鱼吧签到失败，返回数据格式异常')
   return resolveYubaSignResult(body, groupId, 'dyToken')
 }
 
 async function fastSignYuba(yubaCookie: string, mainCookie: string): Promise<{ signed: boolean; message: string }> {
-  const { data } = await axios.post(`${YUBA_MAPI_HOST}/wb/v3/fastSign`, '', {
+  const { data } = await axios.post(`${YUBA_MAPI_HOST}/wb/v3/fastSign`, '', withHttpTimeout({
     headers: makeYubaMobileTokenHeaders(yubaCookie, mainCookie, `${YUBA_HOST}/mygroups`),
-  })
+  }))
 
   const body = parseYubaBody(data, '鱼吧极速签到失败，返回数据格式异常')
   const statusCode = readNumber(body.status_code)
@@ -106,9 +106,9 @@ async function supplementYubaGroup(groupId: number, yubaCookie: string, mainCook
 
   while (remaining > 0 && attempts < YUBA_SUPPLEMENTARY_MAX_ATTEMPTS) {
     attempts += 1
-    const { data } = await axios.post(`${YUBA_MAPI_HOST}/wb/v3/supplement`, `group_id=${encodeURIComponent(String(groupId))}`, {
+    const { data } = await axios.post(`${YUBA_MAPI_HOST}/wb/v3/supplement`, `group_id=${encodeURIComponent(String(groupId))}`, withHttpTimeout({
       headers: makeYubaMobileTokenHeaders(yubaCookie, mainCookie, `${YUBA_HOST}/group/${groupId}`),
-    })
+    }))
 
     const body = parseYubaBody(data, '鱼吧补签失败，返回数据格式异常')
     const statusCode = readNumber(body.status_code)

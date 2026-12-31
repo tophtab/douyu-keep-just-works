@@ -3,9 +3,9 @@ import { validatePushChannelConfig, validatePushChannelUrl } from './config-vali
 import type { AppContext } from './server-types'
 
 export function registerPushReportRoutes(app: express.Express, ctx: AppContext): void {
-  app.get('/api/push-report', (_req, res) => {
+  app.get('/api/push-report', async (_req, res) => {
     try {
-      res.json(ctx.getPushReportSnapshot())
+      res.json(await ctx.getPushReportSnapshot())
     } catch (e: unknown) {
       res.status(500).json({ error: e instanceof Error ? e.message : String(e) })
     }
@@ -51,7 +51,8 @@ export function registerPushReportRoutes(app: express.Express, ctx: AppContext):
       }
 
       await ctx.saveTaskConfig({ pushChannel: update } as never)
-      res.json({ ok: true, channel: ctx.getPushReportSnapshot().channel })
+      const snapshot = await ctx.getPushReportSnapshot()
+      res.json({ ok: true, channel: snapshot.channel })
     } catch (e: unknown) {
       res.status(500).json({ error: e instanceof Error ? e.message : String(e) })
     }

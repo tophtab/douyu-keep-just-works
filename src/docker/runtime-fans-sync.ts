@@ -12,7 +12,7 @@ export interface DockerRuntimeFansSyncDeps {
   resolveCookieForUrlFromConfig: (targetUrl: string, config: DockerConfig | null | undefined) => string
   getFansList: (cookie: string) => Promise<Fans[]>
   invalidateStatusCaches: (scope: 'fans') => void
-  saveConfig: (configPath: string, config: DockerConfig) => void
+  saveConfig: (configPath: string, config: DockerConfig) => Promise<void> | void
   applyConfig: (config: DockerConfig, reason: DockerRuntimeFansSyncReason) => void
   runWithCookieSourceRetry: <T>(context: string, run: () => Promise<T>) => Promise<T>
 }
@@ -29,7 +29,7 @@ export class DockerRuntimeFansSyncService {
       this.deps.invalidateStatusCaches('fans')
 
       if (!configsEqual(this.deps.getCurrentConfig(), nextConfig)) {
-        this.deps.saveConfig(this.deps.getConfigPath(), nextConfig)
+        await this.deps.saveConfig(this.deps.getConfigPath(), nextConfig)
         this.deps.applyConfig(nextConfig, reason)
       }
 

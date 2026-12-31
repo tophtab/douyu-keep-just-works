@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { makeHeaders } from './api'
+import { makeHeaders, withHttpTimeout } from './api'
 import { mapWithConcurrency } from './async'
 import { asRecord, readFiniteNumber } from './value-coercion'
 
@@ -55,10 +55,10 @@ async function fetchFollowedRoomsPage(
   headers: Record<string, string>,
   page: number,
 ): Promise<FollowedRoomsPage> {
-  const { data } = await axios.get(FOLLOW_LIST_URL, {
+  const { data } = await axios.get(FOLLOW_LIST_URL, withHttpTimeout({
     params: { sort: 0, cid1: 0, page },
     headers,
-  })
+  }))
   const error = readBusinessError(data)
   if (error) {
     throw new Error(`获取关注列表失败，${error}`)
@@ -148,10 +148,10 @@ export async function getFollowedRooms(cookie: string): Promise<FollowedRoom[]> 
 
 /** 观看历史；`time` 是距今秒数。 */
 export async function getWatchHistory(cookie: string): Promise<WatchHistoryEntry[]> {
-  const { data } = await axios.get(WATCH_HISTORY_URL, {
+  const { data } = await axios.get(WATCH_HISTORY_URL, withHttpTimeout({
     params: { filterLive: 0, view: 0 },
     headers: makeHeaders(cookie, { referer: 'https://www.douyu.com/' }),
-  })
+  }))
   const error = readBusinessError(data)
   if (error) {
     throw new Error(`获取观看历史失败，${error}`)

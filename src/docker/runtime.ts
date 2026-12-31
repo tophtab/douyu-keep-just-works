@@ -4,7 +4,7 @@ import { errorMessage } from '../core/errors'
 import { createDefaultDockerConfig } from '../core/config-normalization'
 import type { DockerConfig } from '../core/types'
 import { WebPasswordStore } from './auth-password'
-import { loadConfigFromDisk, saveConfigToDisk } from './config-store'
+import { loadConfigFromDisk, saveConfigToDisk, saveConfigToDiskAsync } from './config-store'
 import { createLogger, flushLogs, initLogStore } from './logger'
 import { createServer } from './server'
 import { createRuntimeAppContext } from './runtime-app-context'
@@ -19,7 +19,7 @@ import { DockerRuntimeFansSyncService } from './runtime-fans-sync'
 import { DockerTaskScheduler } from './runtime-scheduler'
 import { createTaskRecord, getTaskConfig, hasEnabledTaskConfig, isTaskEnabled, TASK_LABELS, TASK_LOG_CATEGORIES, TASK_TYPES } from './task-metadata'
 import { buildCookieStatus } from './runtime-cookie-status'
-import { currentDayKey, getPushChannelSettings, getTodayLastRun, initRunHistory, notifyLoginRequired, sendDailyReport, sendTestCard, setPushChannelConfig, setPushChannelResolver } from './runtime-notify'
+import { currentDayKey, flushRunHistory, getPushChannelSettings, getTodayLastRun, initRunHistory, notifyLoginRequired, sendDailyReport, sendTestCard, setPushChannelConfig, setPushChannelResolver } from './runtime-notify'
 import { DockerReportScheduler } from './runtime-report'
 import type { TaskType } from './task-metadata'
 
@@ -95,7 +95,7 @@ const fansSync = new DockerRuntimeFansSyncService({
   resolveCookieForUrlFromConfig: (targetUrl, config) => cookieSource.resolveCookieForUrlFromConfig(targetUrl, config),
   getFansList: async cookie => await runtimeCache.getFansList(cookie),
   invalidateStatusCaches: scope => runtimeCache.invalidateStatus(scope),
-  saveConfig: saveConfigToDisk,
+  saveConfig: saveConfigToDiskAsync,
   applyConfig: (config, reason) => applyConfig(config, reason),
   runWithCookieSourceRetry: async (context, run) => await cookieRecovery.runWithCookieSourceRetry(context, run),
 })
@@ -148,7 +148,7 @@ export function startDockerRuntime(options: DockerRuntimeOptions): void {
     getCurrentConfig: () => currentConfig,
     getConfigPath: () => activeConfigPath,
     setCurrentConfig: updateCurrentConfig,
-    saveConfig: saveConfigToDisk,
+    saveConfig: saveConfigToDiskAsync,
     applyConfig,
     hasConfiguredCookieSource: config => cookieSource.hasConfiguredCookieSource(config),
     resolveCookieForUrl: targetUrl => cookieSource.resolveCookieForUrl(targetUrl),
@@ -166,7 +166,7 @@ export function startDockerRuntime(options: DockerRuntimeOptions): void {
     getFansStatus: async (cookie, logger, options) => await runtimeCache.getFansStatus(cookie, logger, options?.forceRefresh),
     getYubaStatus: async (fetchStatus, options) => await runtimeCache.getYubaStatus(fetchStatus, options?.forceRefresh),
     runWithCookieSourceRetry: async (context, run) => await cookieRecovery.runWithCookieSourceRetry(context, run),
-    getPushReportSnapshot: () => {
+    getPushReportSnapshot: async () => {
       const config = currentConfig
       const pushReport = config?.pushReport
       return {
@@ -174,7 +174,7 @@ export function startDockerRuntime(options: DockerRuntimeOptions): void {
         cron: pushReport?.cron || '',
         configured: Boolean(pushReport?.enabled && pushReport?.cron),
         nextRun: reportScheduler.getNextRun(),
-        cookie: buildCookieStatus(config, activeConfigPath),
+        cookie: await buildCookieStatus(config, activeConfigPath),
         channel: getPushChannelSettings(),
         tasks: TASK_TYPES.map((type) => {
           const taskConfig = getTaskConfig(config, type)
@@ -190,7 +190,7 @@ export function startDockerRuntime(options: DockerRuntimeOptions): void {
       }
     },
     // 手动「立即推送」看当天已跑的部分；定时日报（默认 09:00）统计前一天，口径不同
-    sendPushReportNow: async () => await sendDailyReport(currentConfig, buildCookieStatus(currentConfig, activeConfigPath), { dayKey: currentDayKey() }),
+    sendPushReportNow: async () => await sendDailyReport(currentConfig, await buildCookieStatus(currentConfig, activeConfigPath), { dayKey: currentDayKey() }),
     sendPushTest: async () => await sendTestCard(),
     logSystem,
   })
@@ -221,7 +221,7 @@ export function startDockerRuntime(options: DockerRuntimeOptions): void {
     logSystem('收到停止信号，正在关闭...')
     scheduler.stopJobs()
     reportScheduler.stop()
-    await flushLogs()
+    await Promise.all([flushLogs(), flushRunHistory()])
     process.exit(0)
   }
   process.on('SIGTERM', () => {

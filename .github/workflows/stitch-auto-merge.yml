@@ -3,24 +3,27 @@ name: Stitch Auto-Merge
 on:
   pull_request:
     branches: [master]
-    types: [opened, reopened, ready_for_review, synchronize, closed]
+    types: [opened, reopened, ready_for_review, synchronize]
+  schedule:
+    - cron: '13 21 * * *'
+  workflow_dispatch: {}
 
 permissions: {}
 
 concurrency:
-  group: stitch-auto-merge-${{ github.event.pull_request.number }}
+  group: stitch-auto-merge-${{ github.event.pull_request.number || github.event_name }}
   cancel-in-progress: true
 
 jobs:
   auto-merge:
     name: Enable Auto-Merge for Stitch PR
     if: >-
+      github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo != null &&
       github.event.pull_request.head.repo.fork == false &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.user.login == 'google-labs-stitch[bot]' &&
       github.event.pull_request.base.ref == 'master' &&
-      github.event.action != 'closed' &&
       !github.event.pull_request.draft &&
       github.event.pull_request.auto_merge == null
     runs-on: ubuntu-24.04
@@ -39,45 +42,89 @@ jobs:
 
           gh pr merge "$PR_NUMBER" --repo "$GH_REPO" --auto --squash --match-head-commit "$PR_HEAD_SHA"
 
-  cleanup-branch:
-    name: Clean Up Merged Stitch Branch
-    if: >-
-      github.event.pull_request.head.repo != null &&
-      github.event.pull_request.head.repo.fork == false &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.user.login == 'google-labs-stitch[bot]' &&
-      github.event.pull_request.base.ref == 'master' &&
-      github.event.action == 'closed' &&
-      github.event.pull_request.merged == true &&
-      startsWith(github.event.pull_request.head.ref, 'stitch/')
+  cleanup-merged-branches:
+    name: Clean Up Merged Stitch Branches
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      pull-requests: read
     steps:
-      - name: Delete merged Stitch branch
+      - name: Delete merged Stitch branches
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          DEFAULT_BRANCH: master
         run: |
           set -euo pipefail
 
-          ENCODED_HEAD_REF="$(jq -rn --arg ref "$HEAD_REF" '$ref | split("/") | map(@uri) | join("/")')"
+          refs_json="$(gh api --paginate "repos/${GH_REPO}/git/matching-refs/heads/stitch/")"
+          mapfile -t branches < <(
+            jq -r '.[] | .ref | select(type == "string" and startswith("refs/heads/stitch/")) | sub("^refs/heads/"; "")' <<<"${refs_json}"
+          )
 
-          set +e
-          output="$(gh api -X DELETE "repos/${GH_REPO}/git/refs/heads/${ENCODED_HEAD_REF}" 2>&1)"
-          status=$?
-          set -e
-
-          if (( status == 0 )); then
-            echo "Deleted merged branch ${HEAD_REF}."
+          if (( ${#branches[@]} == 0 )); then
+            echo "No stitch/* branches found."
             exit 0
           fi
 
-          if grep -qE 'HTTP (404|422)|Reference does not exist' <<<"${output}"; then
-            echo "Branch ${HEAD_REF} was already deleted; treating as success."
-            exit 0
-          fi
+          deleted_count=0
+          skipped_count=0
+          failed_count=0
 
-          echo "Failed to delete branch ${HEAD_REF} (exit ${status}): ${output}" >&2
-          exit "${status}"
+          for branch in "${branches[@]}"; do
+            if [[ -z "${branch}" || "${branch}" != stitch/* ]]; then
+              continue
+            fi
+
+            prs_json="$(
+              gh pr list \
+                --repo "$GH_REPO" \
+                --state all \
+                --head "$branch" \
+                --limit 100 \
+                --json state,mergedAt,baseRefName,isCrossRepository
+            )"
+
+            has_open_pr="$(
+              jq -r 'any(.[]; (.isCrossRepository // false) == false and .state == "OPEN")' <<<"${prs_json}"
+            )"
+            if [[ "${has_open_pr}" == "true" ]]; then
+              echo "Skipping ${branch}: has an open pull request."
+              skipped_count=$((skipped_count + 1))
+              continue
+            fi
+
+            has_merged_to_default="$(
+              jq -r --arg base "$DEFAULT_BRANCH" '
+                any(.[]; (.isCrossRepository // false) == false and .mergedAt != null and .baseRefName == $base)
+              ' <<<"${prs_json}"
+            )"
+            if [[ "${has_merged_to_default}" != "true" ]]; then
+              echo "Skipping ${branch}: no pull request merged into ${DEFAULT_BRANCH}."
+              skipped_count=$((skipped_count + 1))
+              continue
+            fi
+
+            ENCODED_BRANCH="$(jq -rn --arg ref "$branch" '$ref | split("/") | map(@uri) | join("/")')"
+
+            set +e
+            output="$(gh api -X DELETE "repos/${GH_REPO}/git/refs/heads/${ENCODED_BRANCH}" 2>&1)"
+            status=$?
+            set -e
+
+            if (( status == 0 )); then
+              echo "Deleted merged branch ${branch}."
+              deleted_count=$((deleted_count + 1))
+            elif grep -qE 'HTTP (404|422)|Reference does not exist' <<<"${output}"; then
+              echo "Branch ${branch} was already deleted; treating as success."
+            else
+              echo "Failed to delete branch ${branch} (exit ${status}): ${output}" >&2
+              failed_count=$((failed_count + 1))
+            fi
+          done
+
+          echo "Cleanup summary: deleted=${deleted_count}, skipped=${skipped_count}, failed=${failed_count}"
+          if (( failed_count > 0 )); then
+            exit 1
+          fi

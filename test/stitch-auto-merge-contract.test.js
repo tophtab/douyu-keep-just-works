@@ -70,8 +70,11 @@ const MANDATORY_SECURITY_CONDITIONS = [
 test('Stitch auto-merge workflow enforces triggers, security isolation, and concurrency', () => {
   const workflow = readRepoFile('.github/workflows/stitch-auto-merge.yml')
 
-  // Trigger: pull_request targeting master with required event types.
-  assert.match(workflow, /^on:\n {2}pull_request:\n {4}branches: \[master\]\n {4}types: \[opened, reopened, ready_for_review, synchronize, closed\]$/m)
+  // Trigger: pull_request targeting master without closed, plus daily schedule and manual dispatch.
+  assert.match(
+    workflow,
+    /^on:\n {2}pull_request:\n {4}branches: \[master\]\n {4}types: \[opened, reopened, ready_for_review, synchronize\]\n {2}schedule:\n {4}- cron: '13 21 \* \* \*'\n {2}workflow_dispatch: \{\}$/m,
+  )
 
   // Security: denies permissions at top level.
   assert.match(workflow, /^permissions: \{\}$/m)
@@ -80,15 +83,18 @@ test('Stitch auto-merge workflow enforces triggers, security isolation, and conc
   assert.doesNotMatch(workflow, /pull_request_target/)
   assert.doesNotMatch(workflow, /actions\/checkout/)
 
-  // Concurrency: grouped by PR number with cancel-in-progress enabled.
+  // Concurrency: grouped by PR number for pull_request events with safe fallback for schedule/workflow_dispatch.
   assert.match(
     workflow,
-    /^concurrency:\n {2}group: stitch-auto-merge-\$\{\{ github\.event\.pull_request\.number \}\}\n {2}cancel-in-progress: true$/m,
+    /^concurrency:\n {2}group: stitch-auto-merge-\$\{\{ github\.event\.pull_request\.number \|\| github\.event_name \}\}\n {2}cancel-in-progress: true$/m,
   )
+
+  // Legacy pull_request: closed cleanup job is removed.
+  assert.doesNotMatch(workflow, /^ {2}cleanup-branch:\n/m)
 
   // Security: avoids direct ${{ ... }} interpolation inside any run script.
   const runBlocks = extractRunBlocks(workflow)
-  assert.equal(runBlocks.length, 2, 'Expected exactly two multiline run blocks (auto-merge and cleanup-branch)')
+  assert.equal(runBlocks.length, 2, 'Expected exactly two multiline run blocks (auto-merge and cleanup-merged-branches)')
   for (const runBlock of runBlocks) {
     assert.doesNotMatch(runBlock, /\$\{\{/)
   }
@@ -98,11 +104,13 @@ test('Stitch auto-merge job enables native squash auto-merge with strict guards'
   const workflow = readRepoFile('.github/workflows/stitch-auto-merge.yml')
   const job = extractJobBlock(workflow, 'auto-merge')
 
+  assert.ok(job.includes('github.event_name == \'pull_request\''))
+
   for (const condition of MANDATORY_SECURITY_CONDITIONS) {
     assert.ok(job.includes(condition), `auto-merge job must check: ${condition}`)
   }
 
-  assert.ok(job.includes('github.event.action != \'closed\''))
+  assert.ok(!job.includes('github.event.action != \'closed\''))
   assert.ok(job.includes('!github.event.pull_request.draft'))
   assert.ok(job.includes('github.event.pull_request.auto_merge == null'))
 
@@ -121,29 +129,33 @@ test('Stitch auto-merge job enables native squash auto-merge with strict guards'
   )
 })
 
-test('Stitch cleanup-branch job idempotently deletes merged stitch/* branches', () => {
+test('Stitch cleanup-merged-branches job safely deletes merged stitch/* branches on schedule or manual dispatch', () => {
   const workflow = readRepoFile('.github/workflows/stitch-auto-merge.yml')
-  const job = extractJobBlock(workflow, 'cleanup-branch')
+  const job = extractJobBlock(workflow, 'cleanup-merged-branches')
 
-  for (const condition of MANDATORY_SECURITY_CONDITIONS) {
-    assert.ok(job.includes(condition), `cleanup-branch job must check: ${condition}`)
-  }
-
-  assert.ok(job.includes('github.event.action == \'closed\''))
-  assert.ok(job.includes('github.event.pull_request.merged == true'))
-  assert.ok(job.includes('startsWith(github.event.pull_request.head.ref, \'stitch/\')'))
-
+  assert.match(
+    job,
+    /^ {4}if: github\.event_name == 'schedule' \|\| github\.event_name == 'workflow_dispatch'$/m,
+  )
   assert.match(job, /^ {4}runs-on: ubuntu-24\.04$/m)
-  assert.match(job, /^ {4}permissions:\n {6}contents: write$/m)
+  assert.match(job, /^ {4}permissions:\n {6}contents: write\n {6}pull-requests: read$/m)
   assert.doesNotMatch(job, /pull-requests: write/)
 
   // Env-based passing of GitHub context values.
   assert.match(job, /GH_TOKEN: \$\{\{ github\.token \}\}/)
   assert.match(job, /GH_REPO: \$\{\{ github\.repository \}\}/)
-  assert.match(job, /HEAD_REF: \$\{\{ github\.event\.pull_request\.head\.ref \}\}/)
+  assert.match(job, /DEFAULT_BRANCH: master/)
 
-  // Safely URL-encodes branch ref and deletes via GitHub API with 404/422 idempotency.
-  assert.match(job, /ENCODED_HEAD_REF=.*@uri/)
-  assert.match(job, /gh api -X DELETE "repos\/\$\{GH_REPO\}\/git\/refs\/heads\/\$\{ENCODED_HEAD_REF\}"/)
+  // Lists stitch/* refs via paginated matching-refs endpoint.
+  assert.match(job, /gh api --paginate "repos\/\$\{GH_REPO\}\/git\/matching-refs\/heads\/stitch\/"/)
+
+  // Verifies no OPEN PR and at least one PR merged into DEFAULT_BRANCH (master).
+  assert.match(job, /gh pr list/)
+  assert.match(job, /\.state == "OPEN"/)
+  assert.match(job, /\.mergedAt != null and \.baseRefName == \$base/)
+
+  // Safely URL-encodes branch ref segment-wise and deletes via GitHub API with 404/422 idempotency.
+  assert.match(job, /ENCODED_BRANCH=.*split\("\/"\) \| map\(@uri\) \| join\("\/"\)/)
+  assert.match(job, /gh api -X DELETE "repos\/\$\{GH_REPO\}\/git\/refs\/heads\/\$\{ENCODED_BRANCH\}"/)
   assert.match(job, /404\|422/)
 })

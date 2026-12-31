@@ -91,7 +91,7 @@ function reloadDays(): void {
           {{ isToday ? '暂无日志' : '这一天没有日志' }}
         </div>
         <template v-else>
-          <div v-for="(log, index) in formattedLogs" :key="`${log.timestamp}-${index}`" class="log-line">
+          <div v-for="log in formattedLogs" :key="log.id" class="log-line">
             <span class="log-stamp">[{{ log.timestamp }}]</span>
             <span class="log-tag">{{ log.category }}</span>
             <span class="log-message">{{ log.message }}</span>

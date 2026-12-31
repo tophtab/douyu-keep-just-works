@@ -121,7 +121,7 @@ test('protected WebUI bootstrap defers full logs until the logs tab is active', 
   const requestUrls = []
   const config = { cookie: 'main-cookie' }
   const resourceState = loadTypeScriptModule('src/docker/webui/resource-state.ts', {
-    'vue': { ref: createRef },
+    'vue': { ref: createRef, shallowRef: createRef },
     './resource-fans': {
       clearFansCookieBackedData: () => {},
       fansListError: createRef(''),
@@ -241,7 +241,7 @@ test('WebUI loadLogs uses cursor deltas, skips idle array replacement, trims at 
   let dayRequestResolve = null
   let deltaCall = 0
   const resourceState = loadTypeScriptModule('src/docker/webui/resource-state.ts', {
-    'vue': { ref: createRef },
+    'vue': { ref: createRef, shallowRef: createRef },
     './resource-fans': {
       clearFansCookieBackedData: () => {},
       fansListError: createRef(''),
@@ -408,6 +408,7 @@ test('useLogsPage pauses polling when hidden, resumes on visibilitychange, and s
           unmountCb = cb
         },
         ref: createRef,
+        shallowRef: createRef,
         watch: () => {},
       },
       './datetime': { formatDate: value => value },

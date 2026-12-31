@@ -65,7 +65,9 @@ async function refreshYubaSurfaces(result: SaveTaskConfigResult | null = null): 
   if (result?.config) {
     setRawConfig(result.config)
   }
-  await refreshOverviewSurface('yuba', false)
+  await refreshOverviewSurface('yuba', false, false, {
+    skipConfigReload: Boolean(result?.config),
+  })
 }
 
 async function saveYubaConfig(options?: { revertCheckboxOnError?: boolean }): Promise<void> {

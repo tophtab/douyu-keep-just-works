@@ -1,4 +1,5 @@
-import { ref } from 'vue'
+import { ref, shallowRef } from 'vue'
+import { formatDate } from './datetime'
 import type { WebUiPageTab } from './navigation'
 import {
   clearFansCookieBackedData,
@@ -44,9 +45,15 @@ export interface WebUiOverview {
 }
 
 export interface LogEntry {
+  id: number
   timestamp: string
+  rawTimestamp: string
   category: string
   message: string
+}
+
+export interface RefreshOverviewSurfaceOptions {
+  skipConfigReload?: boolean
 }
 
 interface RawLogEntry {
@@ -64,7 +71,7 @@ interface RawLogDeltaResponse {
 const MAX_LIVE_LOGS = 500
 
 export const overview = ref<WebUiOverview | null>(null)
-export const logs = ref<LogEntry[]>([])
+export const logs = shallowRef<LogEntry[]>([])
 export const logsError = ref('')
 export const logsRefreshedAt = ref<string | null>(null)
 export const logsLoading = ref(false)
@@ -76,7 +83,11 @@ export const logsSelectedDay = ref('')
 export const logsDays = ref<string[]>([])
 export const surfaceRefreshLoading = ref(false)
 
+let nextLogEntryId = 1
 let logsCursor = ''
+let logsRequestSeq = 0
+let logsPending: Promise<boolean | undefined> | null = null
+let logsPendingDay = ''
 let logDaysPending: Promise<void> | null = null
 let surfaceRefreshPending: Promise<void> | null = null
 
@@ -85,11 +96,18 @@ function normalizeLogs(data: unknown): LogEntry[] {
     return []
   }
 
-  return data.map(item => ({
-    timestamp: item && typeof item === 'object' && 'timestamp' in item ? String(item.timestamp || '') : '',
-    category: item && typeof item === 'object' && 'category' in item ? String(item.category || '') : '',
-    message: item && typeof item === 'object' && 'message' in item ? String(item.message || '') : '',
-  }))
+  return data.map((item) => {
+    const rawTimestamp = item && typeof item === 'object' && 'timestamp' in item ? String(item.timestamp || '') : ''
+    const id = nextLogEntryId
+    nextLogEntryId += 1
+    return {
+      id,
+      rawTimestamp,
+      timestamp: formatDate(rawTimestamp),
+      category: item && typeof item === 'object' && 'category' in item ? String(item.category || '') : '',
+      message: item && typeof item === 'object' && 'message' in item ? String(item.message || '') : '',
+    }
+  })
 }
 
 export function isUnauthorizedError(error: unknown): boolean {
@@ -105,10 +123,14 @@ export function clearProtectedState(): void {
   clearCookieBackedData()
   rawConfig.value = null
   overview.value = null
+  logsRequestSeq += 1
+  logsPending = null
+  logsPendingDay = ''
   logs.value = []
   logsCursor = ''
   logsError.value = ''
   logsRefreshedAt.value = null
+  logsLoading.value = false
 }
 
 export function isActiveRefreshLoading(activeTab: WebUiPageTab): boolean {
@@ -158,46 +180,74 @@ export async function loadLogDays(): Promise<void> {
 }
 
 export async function loadLogs(showSuccessToast = false): Promise<boolean | undefined> {
+  const day = logsSelectedDay.value
+  if (logsPending && logsPendingDay === day) {
+    return await logsPending
+  }
+
+  logsRequestSeq += 1
+  const currentSeq = logsRequestSeq
   logsLoading.value = true
   logsError.value = ''
 
-  try {
-    const day = logsSelectedDay.value
-    if (day) {
-      logsCursor = ''
-      const url = `/api/logs?date=${encodeURIComponent(day)}`
-      logs.value = normalizeLogs(await requestJson<RawLogEntry[]>(url))
-    } else {
-      const url = `/api/logs?after=${encodeURIComponent(logsCursor)}`
-      const response = await requestJson<RawLogEntry[] | RawLogDeltaResponse>(url)
-      if (Array.isArray(response)) {
+  const pending = (async (): Promise<boolean | undefined> => {
+    try {
+      if (day) {
         logsCursor = ''
+        const url = `/api/logs?date=${encodeURIComponent(day)}`
+        const response = await requestJson<RawLogEntry[]>(url)
+        if (logsRequestSeq !== currentSeq) {
+          return undefined
+        }
         logs.value = normalizeLogs(response)
-      } else if (response && typeof response === 'object') {
-        logsCursor = typeof response.cursor === 'string' ? response.cursor : ''
-        const nextEntries = normalizeLogs(response.logs)
-        if (response.reset === true) {
-          logs.value = nextEntries.length > MAX_LIVE_LOGS ? nextEntries.slice(-MAX_LIVE_LOGS) : nextEntries
-        } else if (nextEntries.length > 0) {
-          const merged = logs.value.concat(nextEntries)
-          logs.value = merged.length > MAX_LIVE_LOGS ? merged.slice(-MAX_LIVE_LOGS) : merged
+      } else {
+        const url = `/api/logs?after=${encodeURIComponent(logsCursor)}`
+        const response = await requestJson<RawLogEntry[] | RawLogDeltaResponse>(url)
+        if (logsRequestSeq !== currentSeq) {
+          return undefined
+        }
+        if (Array.isArray(response)) {
+          logsCursor = ''
+          logs.value = normalizeLogs(response)
+        } else if (response && typeof response === 'object') {
+          logsCursor = typeof response.cursor === 'string' ? response.cursor : ''
+          const nextEntries = normalizeLogs(response.logs)
+          if (response.reset === true) {
+            logs.value = nextEntries.length > MAX_LIVE_LOGS ? nextEntries.slice(-MAX_LIVE_LOGS) : nextEntries
+          } else if (nextEntries.length > 0) {
+            const merged = logs.value.concat(nextEntries)
+            logs.value = merged.length > MAX_LIVE_LOGS ? merged.slice(-MAX_LIVE_LOGS) : merged
+          }
         }
       }
-    }
-    logsRefreshedAt.value = new Date().toISOString()
-    return true
-  } catch (error) {
-    if (!isUnauthorizedError(error)) {
-      logsError.value = getErrorMessage(error)
-      if (showSuccessToast) {
-        showToast('加载日志失败，请查看页面提示', false)
+      logsRefreshedAt.value = new Date().toISOString()
+      return true
+    } catch (error) {
+      if (logsRequestSeq !== currentSeq) {
+        return undefined
       }
-      return false
+      if (!isUnauthorizedError(error)) {
+        logsError.value = getErrorMessage(error)
+        if (showSuccessToast) {
+          showToast('加载日志失败，请查看页面提示', false)
+        }
+        return false
+      }
+      return undefined
     }
-    return undefined
-  } finally {
-    logsLoading.value = false
-  }
+  })().finally(() => {
+    if (logsPending === pending) {
+      logsPending = null
+      logsPendingDay = ''
+    }
+    if (logsRequestSeq === currentSeq) {
+      logsLoading.value = false
+    }
+  })
+
+  logsPending = pending
+  logsPendingDay = day
+  return await pending
 }
 
 export async function clearLogs(): Promise<void> {
@@ -207,9 +257,11 @@ export async function clearLogs(): Promise<void> {
     await requestJson('/api/logs', { method: 'DELETE' })
     logsCursor = ''
     showToast('日志已清空', true)
-    await loadLogs()
-    await loadLogDays()
-    await loadOverview()
+    await Promise.all([
+      loadLogs(),
+      loadLogDays(),
+      loadOverview(),
+    ])
   } catch (error) {
     if (!isUnauthorizedError(error)) {
       showToast(`清空日志失败：${getErrorMessage(error)}`, false)
@@ -220,6 +272,16 @@ export async function clearLogs(): Promise<void> {
 }
 
 export async function loadActiveTabData(activeTab: WebUiPageTab): Promise<void> {
+  if (activeTab === 'logs') {
+    if (!logsLoading.value && !logsRefreshedAt.value) {
+      await Promise.all([
+        loadLogs(),
+        loadLogDays(),
+      ])
+    }
+    return
+  }
+
   const config = getRawConfig()
   if (!hasCookieSourceConfigured(config)) {
     return
@@ -234,14 +296,17 @@ export async function loadActiveTabData(activeTab: WebUiPageTab): Promise<void> 
   if (activeTab === 'yuba' && config.yubaCheckIn?.mode === 'followed' && !yubaStatusLoaded.value && !yubaStatusLoading.value && !yubaStatusError.value) {
     await loadYubaStatus(false)
   }
-  if (activeTab === 'logs' && !logsLoading.value && !logsRefreshedAt.value) {
-    await loadLogs()
-    await loadLogDays()
-  }
 }
 
-async function runRefreshOverviewSurface(activeTab: WebUiPageTab, showSuccessToast: boolean, forceRefresh: boolean): Promise<void> {
-  await loadConfig()
+async function runRefreshOverviewSurface(
+  activeTab: WebUiPageTab,
+  showSuccessToast: boolean,
+  forceRefresh: boolean,
+  options: RefreshOverviewSurfaceOptions = {},
+): Promise<void> {
+  if (!options.skipConfigReload) {
+    await loadConfig()
+  }
   const config = getRawConfig()
   if (!hasCookieSourceConfigured(config)) {
     clearCookieBackedData()
@@ -270,13 +335,18 @@ async function runRefreshOverviewSurface(activeTab: WebUiPageTab, showSuccessToa
   }
 }
 
-export async function refreshOverviewSurface(activeTab: WebUiPageTab, showSuccessToast = false, forceRefresh = false): Promise<void> {
+export async function refreshOverviewSurface(
+  activeTab: WebUiPageTab,
+  showSuccessToast = false,
+  forceRefresh = false,
+  options: RefreshOverviewSurfaceOptions = {},
+): Promise<void> {
   if (surfaceRefreshPending) {
     return await surfaceRefreshPending
   }
 
   surfaceRefreshLoading.value = true
-  const pending = runRefreshOverviewSurface(activeTab, showSuccessToast, forceRefresh).finally(() => {
+  const pending = runRefreshOverviewSurface(activeTab, showSuccessToast, forceRefresh, options).finally(() => {
     if (surfaceRefreshPending === pending) {
       surfaceRefreshPending = null
       surfaceRefreshLoading.value = false
@@ -287,9 +357,19 @@ export async function refreshOverviewSurface(activeTab: WebUiPageTab, showSucces
 }
 
 export async function loadProtectedData(activeTab: WebUiPageTab): Promise<void> {
+  const overviewPromise = loadOverview()
+  if (activeTab === 'logs') {
+    await Promise.all([
+      loadConfig(),
+      overviewPromise,
+      loadActiveTabData(activeTab),
+    ])
+    return
+  }
+
+  const configAndTabPromise = loadConfig().then(() => loadActiveTabData(activeTab))
   await Promise.all([
-    loadConfig(),
-    loadOverview(),
+    configAndTabPromise,
+    overviewPromise,
   ])
-  await loadActiveTabData(activeTab)
 }

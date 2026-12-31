@@ -177,6 +177,8 @@
   border:1px solid var(--line);
   border-radius:14px;
   background:var(--surface-soft);
+  content-visibility:auto;
+  contain-intrinsic-size:auto 42px;
 }
 .log-stamp{
   color:var(--muted);

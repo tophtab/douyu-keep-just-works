@@ -254,7 +254,7 @@ export async function loadFansStatus(showSuccessToast = false, forceRefresh = fa
         }
         return true
       }
-      const details = await requestJson<FansStatusResponse>(withForceRefresh('/api/fans/status/details', forceRefresh))
+      const details = await requestJson<FansStatusResponse>('/api/fans/status/details')
       if (!isCurrent()) {
         return undefined
       }

@@ -1,9 +1,8 @@
 import { isIP } from 'node:net'
 import process from 'node:process'
 import type { DoubleCardConfig, ExpiringGiftConfig, JobConfig, PushChannelConfig, YubaCheckInConfig } from '../core/types'
+import { asRecord } from '../core/value-coercion'
 import { validateCronExpression } from './cron'
-
-type UnknownRecord = Record<string, unknown>
 
 const TRUTHY_ENV_VALUES = new Set(['1', 'true', 'yes', 'on'])
 
@@ -15,12 +14,6 @@ export interface PushUrlValidationOptions {
 export interface PushChannelValidationOptions {
   allowPrivateHosts?: boolean
   defaultEnabled?: boolean
-}
-
-function asRecord(value: unknown): UnknownRecord | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as UnknownRecord
-    : undefined
 }
 
 export function isPrivateHostOptInEnabled(env: NodeJS.ProcessEnv = process.env): boolean {

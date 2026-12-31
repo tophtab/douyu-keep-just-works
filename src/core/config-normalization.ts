@@ -32,8 +32,8 @@ import type {
   WeightedAllocationConfig,
   YubaCheckInConfig,
 } from './types'
-
-type UnknownRecord = Record<string, unknown>
+import { asRecord, readTrimmedString } from './value-coercion'
+import type { UnknownRecord } from './value-coercion'
 
 interface FanBackedTaskDefaults {
   enabled: boolean
@@ -66,16 +66,6 @@ const EXPIRING_GIFT_TASK_DEFAULTS: FanBackedTaskDefaults = {
   cron: DEFAULT_EXPIRING_GIFT_CRON,
   allocationMode: DEFAULT_EXPIRING_GIFT_ALLOCATION_MODE,
   resolveMissingWeight: index => (index === 0 ? 1 : 0),
-}
-
-function asRecord(value: unknown): UnknownRecord | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as UnknownRecord
-    : undefined
-}
-
-function normalizeString(value: unknown): string {
-  return typeof value === 'string' ? value.trim() : ''
 }
 
 function normalizeEnabled(config: UnknownRecord | undefined, fallback: boolean): boolean {
@@ -203,7 +193,7 @@ function normalizeFanBackedTaskConfig(rawConfig: unknown, defaults: FanBackedTas
   const config = asRecord(rawConfig)
   return {
     enabled: normalizeEnabled(config, defaults.enabled),
-    cron: normalizeString(config?.cron) || defaults.cron,
+    cron: readTrimmedString(config?.cron) || defaults.cron,
     ...normalizeAllocation(config, defaults),
   }
 }
@@ -219,9 +209,9 @@ function reconcileFanBackedTaskConfig(config: JobConfig, fans: Fans[], defaults:
 function normalizeLoginCookies(config: UnknownRecord): LoginCookiesConfig {
   const loginCookies = asRecord(config.loginCookies)
   return {
-    passport: normalizeString(loginCookies?.passport),
-    main: normalizeString(loginCookies?.main),
-    yuba: normalizeString(loginCookies?.yuba),
+    passport: readTrimmedString(loginCookies?.passport),
+    main: readTrimmedString(loginCookies?.main),
+    yuba: readTrimmedString(loginCookies?.yuba),
   }
 }
 
@@ -230,8 +220,8 @@ function normalizePushChannelConfig(rawConfig: unknown): DockerConfig['pushChann
   const mode = config?.mode === 'text' ? 'text' : DEFAULT_PUSH_CHANNEL_MODE
   return {
     enabled: normalizeEnabled(config, false),
-    baseUrl: normalizeString(config?.baseUrl),
-    token: normalizeString(config?.token),
+    baseUrl: readTrimmedString(config?.baseUrl),
+    token: readTrimmedString(config?.token),
     mode,
   }
 }
@@ -240,7 +230,7 @@ function normalizePushReportConfig(rawConfig: unknown): DockerConfig['pushReport
   const config = asRecord(rawConfig)
   return {
     enabled: normalizeEnabled(config, false),
-    cron: normalizeString(config?.cron) || DEFAULT_PUSH_REPORT_CRON,
+    cron: readTrimmedString(config?.cron) || DEFAULT_PUSH_REPORT_CRON,
   }
 }
 
@@ -252,7 +242,7 @@ function normalizeCollectGiftConfig(rawConfig: unknown): CollectGiftConfig {
   const config = asRecord(rawConfig)
   return {
     enabled: normalizeEnabled(config, true),
-    cron: normalizeString(config?.cron) || DEFAULT_COLLECT_GIFT_CRON,
+    cron: readTrimmedString(config?.cron) || DEFAULT_COLLECT_GIFT_CRON,
   }
 }
 
@@ -264,7 +254,7 @@ function normalizeYubaCheckInConfig(rawConfig: unknown): YubaCheckInConfig {
   const config = asRecord(rawConfig)
   return {
     enabled: normalizeEnabled(config, false),
-    cron: normalizeString(config?.cron) || DEFAULT_YUBA_CHECK_IN_CRON,
+    cron: readTrimmedString(config?.cron) || DEFAULT_YUBA_CHECK_IN_CRON,
     mode: config?.mode === 'followed' ? config.mode : DEFAULT_YUBA_CHECK_IN_MODE,
   }
 }
@@ -350,7 +340,7 @@ function normalizeDoubleCardConfig(rawConfig: unknown): DoubleCardConfig {
   const config = asRecord(rawConfig)
   return {
     enabled: normalizeEnabled(config, false),
-    cron: normalizeString(config?.cron) || DEFAULT_DOUBLE_CARD_CRON,
+    cron: readTrimmedString(config?.cron) || DEFAULT_DOUBLE_CARD_CRON,
     giftScope: normalizeDoubleCardGiftScope(config?.giftScope),
     participatingRoomIds: normalizeParticipatingRoomIds(config),
     ...normalizeDoubleCardAllocation(config, DOUBLE_CARD_TASK_DEFAULTS),
@@ -361,7 +351,7 @@ function normalizeExpiringGiftConfig(rawConfig: unknown): ExpiringGiftConfig {
   const config = asRecord(rawConfig)
   return {
     enabled: normalizeEnabled(config, false),
-    cron: normalizeString(config?.cron) || DEFAULT_EXPIRING_GIFT_CRON,
+    cron: readTrimmedString(config?.cron) || DEFAULT_EXPIRING_GIFT_CRON,
     thresholdHours: normalizeThresholdHours(config?.thresholdHours),
     ...normalizeAllocation(config, EXPIRING_GIFT_TASK_DEFAULTS),
   }

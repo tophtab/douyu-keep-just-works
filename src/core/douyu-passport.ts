@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import axios from 'axios'
 import { DOUYU_USER_AGENT, getCookieValue, parseCookieRecord } from './api'
+import { readFiniteNumber, readTrimmedString } from './value-coercion'
 
 const SAFE_AUTH_URL = 'https://passport.douyu.com/lapi/passport/iframe/safeAuth'
 const PASSPORT_QR_GENERATE_URL = 'https://passport.douyu.com/scan/generateCode'
@@ -56,18 +57,6 @@ export interface DouyuYubaSsoResult {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
-}
-
-function readString(value: unknown): string {
-  return typeof value === 'string' ? value.trim() : ''
-}
-
-function readNumber(value: unknown): number | undefined {
-  if (value === null || value === undefined || value === '') {
-    return undefined
-  }
-  const parsed = typeof value === 'number' ? value : Number(String(value).trim())
-  return Number.isFinite(parsed) ? parsed : undefined
 }
 
 export function readSetCookieHeaders(headers: unknown): string[] {
@@ -315,11 +304,11 @@ export async function generateDouyuPassportQrChallenge(now = Date.now(), current
   })
 
   const body = isRecord(data) ? data : {}
-  const errorCode = readNumber(body.error)
+  const errorCode = readFiniteNumber(body.error)
   const payload = isRecord(body.data) ? body.data : {}
-  const code = readString(payload.code)
-  const qrUrl = readString(payload.url)
-  const expiresIn = readNumber(payload.expire) || 300
+  const code = readTrimmedString(payload.code)
+  const qrUrl = readTrimmedString(payload.url)
+  const expiresIn = readFiniteNumber(payload.expire) || 300
   if (errorCode !== 0 || !code || !qrUrl) {
     throw new Error('生成斗鱼扫码登录二维码失败')
   }
@@ -353,16 +342,16 @@ export async function pollDouyuPassportQrAuth(code: string, currentPassportCooki
   })
 
   const body = isRecord(response.data) ? response.data : {}
-  const errorCode = readNumber(body.error)
+  const errorCode = readFiniteNumber(body.error)
   const status = readPassportQrStatus(errorCode)
-  const message = readString(body.msg) || readString(body.message) || status
+  const message = readTrimmedString(body.msg) || readTrimmedString(body.message) || status
 
   if (status !== 'confirmed') {
     return { status, message }
   }
 
   const payload = isRecord(body.data) ? body.data : {}
-  const loginUrl = readString(payload.url)
+  const loginUrl = readTrimmedString(payload.url)
   const passportCookie = mergePassportCookieWithSetCookieHeaders(
     currentPassportCookie,
     readSetCookieHeaders(response.headers),
@@ -398,9 +387,9 @@ export async function fetchDouyuMainCookiesFromLoginUrl(args: {
 
   const body = getJsonpBodyObject(response.data)
   if (isRecord(body)) {
-    const errorCode = readNumber(body.error)
+    const errorCode = readFiniteNumber(body.error)
     if (errorCode !== undefined && errorCode !== 0) {
-      throw new Error(`扫码登录主站失败: ${readString(body.msg) || readString(body.message) || errorCode}`)
+      throw new Error(`扫码登录主站失败: ${readTrimmedString(body.msg) || readTrimmedString(body.message) || errorCode}`)
     }
   }
 

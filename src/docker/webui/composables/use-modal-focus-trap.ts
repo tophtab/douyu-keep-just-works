@@ -126,8 +126,6 @@ export function useMobileViewport(query = MOBILE_BREAKPOINT_QUERY): Ref<boolean>
     matches.value = mediaQueryList.matches
     if (typeof mediaQueryList.addEventListener === 'function') {
       mediaQueryList.addEventListener('change', handleMediaChange)
-    } else if (typeof mediaQueryList.addListener === 'function') {
-      mediaQueryList.addListener(handleMediaChange)
     }
   }
 
@@ -137,8 +135,6 @@ export function useMobileViewport(query = MOBILE_BREAKPOINT_QUERY): Ref<boolean>
     }
     if (typeof mediaQueryList.removeEventListener === 'function') {
       mediaQueryList.removeEventListener('change', handleMediaChange)
-    } else if (typeof mediaQueryList.removeListener === 'function') {
-      mediaQueryList.removeListener(handleMediaChange)
     }
     mediaQueryList = null
   }

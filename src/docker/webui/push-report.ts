@@ -3,6 +3,11 @@ import { computed, onMounted, ref } from 'vue'
 import { DEFAULT_PUSH_REPORT_CRON } from '../../core/task-defaults'
 import { rawConfig } from './resource-config'
 import { requestJson } from './request'
+import {
+  createShanghaiDateTimeFormat,
+  formatWithShanghaiFallback,
+  parseValidDate,
+} from './shanghai-formatter'
 import { showToast } from './toast'
 
 const snapshot = ref<PushReportSnapshot | null>(null)
@@ -22,8 +27,7 @@ function currentConfig(): PushReportConfig {
   }
 }
 
-const RUN_TIME_FORMATTER = new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Asia/Shanghai',
+const RUN_TIME_FORMATTER = createShanghaiDateTimeFormat('sv-SE', {
   month: '2-digit',
   day: '2-digit',
   hour: '2-digit',
@@ -36,11 +40,16 @@ export function formatRunTime(record?: TaskRunRecord): string {
   if (!record) {
     return '—'
   }
-  const date = new Date(record.finishedAt)
-  if (Number.isNaN(date.getTime())) {
+  const date = parseValidDate(record.finishedAt)
+  if (!date) {
     return record.finishedAt
   }
-  return RUN_TIME_FORMATTER.format(date)
+  return formatWithShanghaiFallback(
+    RUN_TIME_FORMATTER,
+    date,
+    (formatter, target) => formatter.format(target),
+    ({ day, month, hour, minute, second }) => `${day}/${month} ${hour}:${minute}:${second}`,
+  )
 }
 
 export function usePushReportPage() {

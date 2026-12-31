@@ -78,26 +78,11 @@
   display:grid;
   gap:16px;
 }
-.strip-metrics{
-  min-width:280px;
-  display:grid;
-  gap:12px;
-  grid-template-columns:repeat(2,minmax(0,1fr));
-}
-.strip-metrics.compact{
-  min-width:min(360px,100%);
-}
 .strip-metric{
   border:1px solid var(--line);
   border-radius:18px;
   padding:14px;
   background:var(--surface-soft);
-}
-.overview-gift-summary{
-  align-self:stretch;
-}
-.overview-gift-summary .strip-metric{
-  min-height:100%;
 }
 .mini-label{
   color:var(--muted);
@@ -121,7 +106,6 @@
 .page-stack,
 .grid,
 .summary-grid,
-.strip-metrics,
 .table-shell{
   min-width:0;
 }

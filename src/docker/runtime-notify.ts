@@ -1,4 +1,5 @@
 import type { CookieStatusSummary, DockerConfig, PushChannelConfig, TaskRunIntimacy, TaskRunRecord } from '../core/types'
+import { randomUUID } from 'node:crypto'
 import type { LookupAddress } from 'node:dns'
 import * as dns from 'node:dns'
 import * as fs from 'node:fs'
@@ -149,32 +150,92 @@ const runHistory: Map<string, TaskRunRecord[]> = new Map()
 export const RUN_HISTORY_DAYS = 30
 let runHistoryPath: string | null = null
 
+type RunHistoryWriteAction
+  = | { type: 'persist', filePath: string }
+    | { type: 'clear', filePath: string }
+
+let pendingRunHistoryAction: RunHistoryWriteAction | null = null
+let runHistoryWritePromise: Promise<void> | null = null
+
 function nowIso(): string {
   return new Date().toISOString()
+}
+
+async function ensureRunHistoryFileMode(filePath: string, mode: number): Promise<void> {
+  try {
+    await fs.promises.chmod(filePath, mode)
+  } catch {
+    // 某些挂载点不支持 chmod，忽略
+  }
+}
+
+function serializeRunHistorySnapshot(): string {
+  const records: TaskRunRecord[] = []
+  for (const list of runHistory.values()) {
+    records.push(...list)
+  }
+  records.sort((a, b) => a.finishedAt.localeCompare(b.finishedAt))
+  return JSON.stringify({ version: 1, records }, null, 2)
+}
+
+function scheduleRunHistoryFlush(): void {
+  if (runHistoryWritePromise) {
+    return
+  }
+  runHistoryWritePromise = drainRunHistoryQueue().finally(() => {
+    runHistoryWritePromise = null
+    if (pendingRunHistoryAction) {
+      scheduleRunHistoryFlush()
+    }
+  })
+}
+
+async function drainRunHistoryQueue(): Promise<void> {
+  while (pendingRunHistoryAction) {
+    const action = pendingRunHistoryAction
+    pendingRunHistoryAction = null
+
+    if (action.type === 'clear') {
+      try {
+        await fs.promises.rm(action.filePath, { force: true })
+      } catch {
+        // 忽略
+      }
+      continue
+    }
+
+    const tmp = `${action.filePath}.${process.pid}.${randomUUID()}.tmp`
+    try {
+      const payload = serializeRunHistorySnapshot()
+      await fs.promises.writeFile(tmp, payload, { encoding: 'utf-8', mode: 0o600 })
+      // 本卷（btrfs+trimacl）新建文件默认 0000，写模式参数不生效，必须显式 chmod 后再改名
+      await ensureRunHistoryFileMode(tmp, 0o600)
+      await fs.promises.rename(tmp, action.filePath)
+      await ensureRunHistoryFileMode(action.filePath, 0o600)
+    } catch {
+      await fs.promises.unlink(tmp).catch(() => {})
+      // 落盘失败不影响任务本身，只是重启后日报会缺历史
+    }
+  }
 }
 
 function persistRunHistory(): void {
   if (!runHistoryPath) {
     return
   }
-  const records: TaskRunRecord[] = []
-  for (const list of runHistory.values()) {
-    records.push(...list)
+  pendingRunHistoryAction = { type: 'persist', filePath: runHistoryPath }
+  scheduleRunHistoryFlush()
+}
+
+/** 等待所有排队中的任务历史异步落盘完成（测试与退出时使用） */
+export async function flushRunHistory(): Promise<void> {
+  if (pendingRunHistoryAction && !runHistoryWritePromise) {
+    scheduleRunHistoryFlush()
   }
-  records.sort((a, b) => a.finishedAt.localeCompare(b.finishedAt))
-  try {
-    const tmp = `${runHistoryPath}.tmp`
-    fs.writeFileSync(tmp, JSON.stringify({ version: 1, records }, null, 2), { encoding: 'utf-8', mode: 0o600 })
-    // 本卷（btrfs+trimacl）新建文件默认 0000，写模式参数不生效，必须显式 chmod 后再改名
-    fs.chmodSync(tmp, 0o600)
-    fs.renameSync(tmp, runHistoryPath)
-    try {
-      fs.chmodSync(runHistoryPath, 0o600)
-    } catch {
-      // 某些挂载点不支持 chmod
-    }
-  } catch {
-    // 落盘失败不影响任务本身，只是重启后日报会缺历史
+  let pending = runHistoryWritePromise
+  while (pending) {
+    await pending
+    pending = runHistoryWritePromise
   }
 }
 
@@ -323,11 +384,8 @@ export function previousDayKey(): string {
 export function clearRunHistory(): void {
   runHistory.clear()
   if (runHistoryPath) {
-    try {
-      fs.rmSync(runHistoryPath, { force: true })
-    } catch {
-      // 忽略
-    }
+    pendingRunHistoryAction = { type: 'clear', filePath: runHistoryPath }
+    scheduleRunHistoryFlush()
   }
 }
 
@@ -490,6 +548,16 @@ function isRedirectError(error: unknown): boolean {
     || (status !== undefined && status >= 300 && status < 400)
 }
 
+function isCardRejectionError(error: unknown): boolean {
+  const errRecord = typeof error === 'object' && error !== null
+    ? error as { response?: { status?: unknown } }
+    : undefined
+  const status = typeof errRecord?.response?.status === 'number'
+    ? errRecord.response.status
+    : undefined
+  return status === 400 || status === 413 || status === 422
+}
+
 function sanitizePushError(error: unknown, token?: string): string {
   if (isRedirectError(error)) {
     return '推送目标发生重定向，已拒绝'
@@ -579,7 +647,7 @@ export async function sendCard(args: {
     } catch (error: unknown) {
       const safeError = sanitizePushError(error, settings.token)
       console.error(`[通知] ${attempt.label}推送异常: ${safeError}`)
-      if (isRedirectError(error)) {
+      if (!isCardRejectionError(error)) {
         return { ok: false, error: safeError }
       }
     }

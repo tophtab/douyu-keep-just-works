@@ -1,5 +1,5 @@
 import type { DockerConfig } from '../core/types'
-import { buildConfigWithPartialUpdate, configsEqual, saveConfigToDisk, saveConfigToDiskAsync } from './config-store'
+import { buildConfigWithPartialUpdate, configsEqual, saveConfigToDiskAsync } from './config-store'
 import type { StatusCacheScope } from './runtime-cache'
 
 interface CookieSnapshotStoreDeps {
@@ -14,11 +14,11 @@ interface CookieSnapshotStoreDeps {
 export class DockerCookieSnapshotStore {
   constructor(private readonly deps: CookieSnapshotStoreDeps) {}
 
-  persistPassportQrCookieSnapshot(args: {
+  async persistPassportQrCookieSnapshot(args: {
     passportCookie: string
     mainCookie: string
     yubaCookie?: string
-  }): DockerConfig {
+  }): Promise<DockerConfig> {
     const currentYubaCookie = this.deps.getConfig()?.loginCookies.yuba.trim() || ''
     const nextConfig = buildConfigWithPartialUpdate(this.deps.getConfig(), {
       loginCookies: {
@@ -29,7 +29,7 @@ export class DockerCookieSnapshotStore {
     })
 
     if (!configsEqual(this.deps.getConfig(), nextConfig)) {
-      saveConfigToDisk(this.deps.getConfigPath(), nextConfig)
+      await saveConfigToDiskAsync(this.deps.getConfigPath(), nextConfig)
       this.deps.applyConfig(nextConfig, 'cookie_saved')
     } else {
       this.replaceRuntimeConfig(nextConfig)

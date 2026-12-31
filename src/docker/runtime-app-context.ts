@@ -20,7 +20,7 @@ interface DockerRuntimeAppContextDeps {
   getCurrentConfig: () => DockerConfig | null
   getConfigPath: () => string
   setCurrentConfig: (config: DockerConfig) => void
-  saveConfig: (configPath: string, config: DockerConfig) => void
+  saveConfig: (configPath: string, config: DockerConfig) => Promise<void> | void
   applyConfig: (config: DockerConfig, reason: DockerRuntimeConfigApplyReason) => void
   hasConfiguredCookieSource: (config: DockerConfig | null | undefined) => boolean
   resolveCookieForUrl: (targetUrl: string) => string
@@ -42,7 +42,7 @@ interface DockerRuntimeAppContextDeps {
   getFansStatus: (cookie: string, logSystem: (message: string) => void, options?: CacheRefreshOptions) => Promise<FansStatusResponse>
   getYubaStatus: (fetchStatus: () => Promise<YubaStatusResponse>, options?: CacheRefreshOptions) => Promise<YubaStatusResponse>
   runWithCookieSourceRetry: <T>(context: string, run: () => Promise<T>) => Promise<T>
-  getPushReportSnapshot: () => PushReportSnapshot
+  getPushReportSnapshot: () => Promise<PushReportSnapshot> | PushReportSnapshot
   sendPushReportNow: () => Promise<{ ok: boolean, error?: string }>
   sendPushTest: () => Promise<{ ok: boolean, error?: string }>
   logSystem: (message: string) => void
@@ -68,7 +68,7 @@ export function createRuntimeAppContext(deps: DockerRuntimeAppContextDeps): AppC
   return {
     passwordStore: deps.passwordStore,
     getConfig: () => deps.getCurrentConfig(),
-    saveCookie: (cookies: Pick<LoginCookiesConfig, 'main' | 'yuba'>) => {
+    saveCookie: async (cookies: Pick<LoginCookiesConfig, 'main' | 'yuba'>) => {
       const currentLoginCookies = deps.getCurrentConfig()?.loginCookies
       const nextConfig = buildConfigWithPartialUpdate(deps.getCurrentConfig(), {
         loginCookies: {
@@ -77,7 +77,7 @@ export function createRuntimeAppContext(deps: DockerRuntimeAppContextDeps): AppC
           yuba: cookies.yuba.trim(),
         },
       })
-      deps.saveConfig(deps.getConfigPath(), nextConfig)
+      await deps.saveConfig(deps.getConfigPath(), nextConfig)
       deps.applyConfig(nextConfig, 'cookie_saved')
     },
     saveTaskConfig: async (config: DockerConfigUpdate) => {
@@ -88,7 +88,7 @@ export function createRuntimeAppContext(deps: DockerRuntimeAppContextDeps): AppC
         return await deps.syncConfigWithFans('tasks_saved', nextConfig)
       }
 
-      deps.saveConfig(deps.getConfigPath(), nextConfig)
+      await deps.saveConfig(deps.getConfigPath(), nextConfig)
       if (hasTaskPayload(config)) {
         deps.applyConfig(nextConfig, 'tasks_saved')
       } else if (hasCookieSourcePayload(config)) {
@@ -116,7 +116,7 @@ export function createRuntimeAppContext(deps: DockerRuntimeAppContextDeps): AppC
     cancelPassportQrLogin: () => deps.cancelPassportQrLogin(),
     retryPassportQrLoginYuba: async () => await deps.retryPassportQrLoginYuba(),
     triggerTask: async (type: TaskType) => await deps.triggerTask(type, deps.getCurrentConfig(), hasSendRooms),
-    getPushReportSnapshot: () => deps.getPushReportSnapshot(),
+    getPushReportSnapshot: async () => await deps.getPushReportSnapshot(),
     sendPushReportNow: async () => await deps.sendPushReportNow(),
     sendPushTest: async () => await deps.sendPushTest(),
     fetchFans: async (options: CacheRefreshOptions = {}) => await deps.runWithCookieSourceRetry('加载粉丝牌列表', async () => {

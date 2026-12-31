@@ -9,7 +9,7 @@ import { getLocalCookieForUrl, hasLocalLoginCookies } from './runtime-effective-
  * 汇总推送/WebUI 用的登录态摘要。
  * 只读本地配置，不发网络请求，因此可以随时调用（含日报推送前）。
  */
-export function buildCookieStatus(config: DockerConfig | null, configPath: string): CookieStatusSummary {
+export async function buildCookieStatus(config: DockerConfig | null, configPath: string): Promise<CookieStatusSummary> {
   const empty: CookieStatusSummary = {
     ltp0Present: false,
     mainReady: false,
@@ -42,7 +42,7 @@ export function buildCookieStatus(config: DockerConfig | null, configPath: strin
 
     let updatedAt: string | undefined
     try {
-      updatedAt = fs.statSync(configPath).mtime.toISOString()
+      updatedAt = (await fs.promises.stat(configPath)).mtime.toISOString()
     } catch {
       updatedAt = undefined
     }

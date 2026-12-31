@@ -1,5 +1,6 @@
+import { errorMessage } from '../core/errors'
 import { executeCollectGiftJob, executeDoubleCardJob, executeExpiringGiftJob, executeKeepaliveJob, executeYubaCheckInJob } from '../core/job'
-import type { DockerConfig, DoubleCardConfig, ExpiringGiftConfig, JobConfig, YubaCheckInConfig } from '../core/types'
+import type { DockerConfig, DoubleCardConfig, ExpiringGiftConfig, JobConfig, TaskRunRecord, YubaCheckInConfig } from '../core/types'
 import type { StatusCacheScope } from './runtime-cache'
 import { MAIN_DOUYU_URL, YUBA_DOUYU_URL } from './runtime-constants'
 import type { CookieRecoverySnapshot } from './runtime-cookie-recovery'
@@ -93,6 +94,16 @@ async function triggerConfiguredTask<TConfig>(options: {
   }, manualTriggerOptions)
 }
 
+function dispatchManualTaskNotification(record: TaskRunRecord): void {
+  void sendTaskRunCard(record, 'manual').then((result) => {
+    if (!result.ok && result.error && !result.error.includes('未配置')) {
+      console.error(`[通知] 手动任务推送失败: ${result.error}`)
+    }
+  }).catch((error: unknown) => {
+    console.error(`[通知] 手动任务推送异常: ${errorMessage(error)}`)
+  })
+}
+
 export async function runRuntimeTask(
   type: TaskType,
   config: DockerConfig[TaskType],
@@ -127,9 +138,9 @@ export async function runRuntimeTask(
       ? diffIntimacy(beforeIntimacy, await safeSnapshotIntimacy(() => deps.resolveCookieForUrl(MAIN_DOUYU_URL)))
       : undefined
     const record = recordTaskRun({ type, ok: true, startedAt, logs: collected, intimacy })
-    // 定时任务只记录，等每日汇总统一发；手动触发立即推送单次结果
+    // 定时任务只记录，等每日汇总统一发；手动触发后台推送单次结果，不阻塞锁释放和 HTTP 响应
     if (trigger === 'manual') {
-      await sendTaskRunCard(record, trigger)
+      dispatchManualTaskNotification(record)
     }
   } catch (error: unknown) {
     const intimacy = trackIntimacy
@@ -137,7 +148,7 @@ export async function runRuntimeTask(
       : undefined
     const record = recordTaskRun({ type, ok: false, startedAt, error, logs: collected, intimacy })
     if (trigger === 'manual') {
-      await sendTaskRunCard(record, trigger)
+      dispatchManualTaskNotification(record)
     }
     throw error
   }

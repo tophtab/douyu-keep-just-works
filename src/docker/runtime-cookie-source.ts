@@ -35,7 +35,7 @@ export class DockerCookieSourceManager {
       getCurrentMainCookie: () => getLocalCookieForUrl(MAIN_DOUYU_URL, this.deps.getConfig()),
       getCurrentYubaCookie: () => getLocalCookieForUrl(YUBA_DOUYU_URL, this.deps.getConfig()),
       getManualPassportCookie: () => this.getPassportCookie(),
-      persistCookieSnapshot: args => this.cookieSnapshotStore.persistPassportQrCookieSnapshot(args),
+      persistCookieSnapshot: async args => await this.cookieSnapshotStore.persistPassportQrCookieSnapshot(args),
     })
   }
 

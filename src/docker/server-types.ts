@@ -18,7 +18,7 @@ export interface AppContext {
   /** WebUI 登录密码存储（改密后立即生效，落盘 config/auth.json） */
   passwordStore: WebPasswordStore
   getConfig(): DockerConfig | null
-  saveCookie(cookies: Pick<LoginCookiesConfig, 'main' | 'yuba'>): void
+  saveCookie(cookies: Pick<LoginCookiesConfig, 'main' | 'yuba'>): Promise<void>
   saveTaskConfig(config: DockerConfigUpdate): Promise<{ config: DockerConfig; fans: Fans[] }>
   syncWithFans(): Promise<{ config: DockerConfig; fans: Fans[] }>
   getStatus(): { collectGift: JobStatus; keepalive: JobStatus; doubleCard: JobStatus; expiringGift: JobStatus; yubaCheckIn: JobStatus }
@@ -39,7 +39,7 @@ export interface AppContext {
   fetchFansStatusDetails(options?: CacheRefreshOptions): Promise<FansStatusResponse>
   fetchFansStatus(options?: CacheRefreshOptions): Promise<FansStatusResponse>
   fetchYubaStatus(options?: CacheRefreshOptions): Promise<YubaStatusResponse>
-  getPushReportSnapshot(): PushReportSnapshot
+  getPushReportSnapshot(): Promise<PushReportSnapshot> | PushReportSnapshot
   sendPushReportNow(): Promise<{ ok: boolean, error?: string }>
   sendPushTest(): Promise<{ ok: boolean, error?: string }>
 }

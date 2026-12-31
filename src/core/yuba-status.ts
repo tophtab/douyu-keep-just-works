@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { withHttpTimeout } from './api'
 import {
   YUBA_HOST,
   assertYubaPayloadFields,
@@ -40,14 +41,14 @@ export async function getFollowedYubaGroups(cookie: string): Promise<YubaFollowe
   let offset = 0
 
   while (true) {
-    const { data } = await axios.get(`${YUBA_HOST}/wgapi/yubanc/api/user/getUserFollowGroupList`, {
+    const { data } = await axios.get(`${YUBA_HOST}/wgapi/yubanc/api/user/getUserFollowGroupList`, withHttpTimeout({
       headers: makeYubaHeaders(cookie, `${YUBA_HOST}/mygroups`),
       params: {
         limit: FOLLOWED_GROUP_PAGE_LIMIT,
         offset,
         type: 3,
       },
-    })
+    }))
     const body = parseYubaBody(data, '获取关注鱼吧列表失败，返回数据格式异常')
     const errorCode = getYubaErrorCode(body)
     if (errorCode !== 0) {
@@ -93,13 +94,13 @@ async function fetchYubaDyTokenFollowPage(
   page: number,
   fallbackTotalPages: number,
 ): Promise<YubaDyTokenFollowPage> {
-  const { data } = await axios.get(`${YUBA_HOST}/wbapi/web/group/myFollow`, {
+  const { data } = await axios.get(`${YUBA_HOST}/wbapi/web/group/myFollow`, withHttpTimeout({
     headers,
     params: {
       page,
       limit: 30,
     },
-  })
+  }))
   const body = parseYubaBody(data, '获取关注鱼吧列表失败，返回数据格式异常')
   const statusCode = readNumber(body.status_code)
   if (statusCode !== 200) {
@@ -184,18 +185,18 @@ export async function getFollowedYubaGroupsWithDyToken(yubaCookie: string, mainC
 }
 
 export async function getYubaGroupHead(groupId: number, cookie: string): Promise<YubaGroupHead> {
-  const { data } = await axios.get(`${YUBA_HOST}/wbapi/web/group/head`, {
+  const { data } = await axios.get(`${YUBA_HOST}/wbapi/web/group/head`, withHttpTimeout({
     headers: makeYubaHeaders(cookie, `${YUBA_HOST}/discussion/${groupId}/posts`),
     params: { group_id: groupId },
-  })
+  }))
   return parseYubaGroupHead(groupId, data)
 }
 
 async function getYubaGroupHeadWithDyToken(groupId: number, yubaCookie: string, mainCookie: string): Promise<YubaGroupHead> {
-  const { data } = await axios.get(`${YUBA_HOST}/wbapi/web/group/head`, {
+  const { data } = await axios.get(`${YUBA_HOST}/wbapi/web/group/head`, withHttpTimeout({
     headers: makeYubaDyTokenHeaders(yubaCookie, mainCookie, `${YUBA_HOST}/discussion/${groupId}/posts`),
     params: { group_id: groupId },
-  })
+  }))
   return parseYubaGroupHead(groupId, data, { requireRenderedFields: true })
 }
 

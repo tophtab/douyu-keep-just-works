@@ -401,7 +401,7 @@ test('Disk config drops the removed cookieCloud field on load and save', (t) => 
 
   const loaded = loadConfigFromDisk(configPath)
   assert.ok(loaded)
-  assert.equal(Object.prototype.hasOwnProperty.call(loaded, 'cookieCloud'), false)
+  assert.equal(Object.hasOwn(loaded, 'cookieCloud'), false)
 
   saveConfigToDisk(configPath, loaded)
   const persisted = fs.readFileSync(configPath, 'utf8')

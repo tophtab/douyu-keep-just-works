@@ -1,15 +1,9 @@
 import express from 'express'
-import { DOCKER_WEBUI_PAGE_ROUTES, getHtml, WEBUI_ASSET_ROOT } from './webui'
+import { getHtml, WEBUI_ASSET_ROOT } from './webui'
+import { DOCKER_WEBUI_PAGE_ROUTES, normalizePagePath } from './webui-routes'
 import type { AppContext } from './server-types'
 
 const DOCKER_WEBUI_PAGE_PATHS = new Set<string>(Object.values(DOCKER_WEBUI_PAGE_ROUTES))
-
-function normalizePagePath(path: string): string {
-  if (!path || path === '/') {
-    return '/'
-  }
-  return path.replace(/\/+$/, '') || '/'
-}
 
 export function isDockerWebUiPagePath(path: string): boolean {
   return DOCKER_WEBUI_PAGE_PATHS.has(normalizePagePath(path))

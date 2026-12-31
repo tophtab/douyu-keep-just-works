@@ -1,5 +1,10 @@
 import type { BackpackGiftRow } from '../../core/types'
 import { DEFAULT_EXPIRING_GIFT_THRESHOLD_HOURS } from '../../core/task-defaults'
+import {
+  createShanghaiDateTimeFormat,
+  formatWithShanghaiFallback,
+  parseValidDate,
+} from './shanghai-formatter'
 
 export interface BackpackDisplayRow {
   count: number
@@ -17,44 +22,33 @@ export function normalizeExpiringThresholdHours(value: unknown): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_EXPIRING_GIFT_THRESHOLD_HOURS
 }
 
-function createBackpackTimestampFormatter(): Intl.DateTimeFormat | null {
-  try {
-    return new Intl.DateTimeFormat('zh-CN', {
-      timeZone: 'Asia/Shanghai',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-      hourCycle: 'h23',
-    })
-  } catch {
-    return null
-  }
-}
-
-const BACKPACK_TIMESTAMP_FORMATTER = createBackpackTimestampFormatter()
+const BACKPACK_TIMESTAMP_FORMATTER = createShanghaiDateTimeFormat('zh-CN', {
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+  hourCycle: 'h23',
+})
 
 function formatTimestamp(value: number | undefined): string {
   if (!value) {
     return '-'
   }
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) {
+  const date = parseValidDate(value)
+  if (!date) {
     return '-'
   }
-  if (BACKPACK_TIMESTAMP_FORMATTER) {
-    try {
-      const parts = BACKPACK_TIMESTAMP_FORMATTER.formatToParts(date)
+  return formatWithShanghaiFallback(
+    BACKPACK_TIMESTAMP_FORMATTER,
+    date,
+    (formatter, target) => {
+      const parts = formatter.formatToParts(target)
       const getPart = (type: Intl.DateTimeFormatPartTypes) => parts.find(part => part.type === type)?.value || '00'
       return `${getPart('month')}/${getPart('day')} ${getPart('hour')}:${getPart('minute')}`
-    } catch {
-      // 回退到手动 UTC+8 格式化
-    }
-  }
-  const shanghaiTime = new Date(date.getTime() + 8 * 60 * 60 * 1000)
-  const pad = (part: number): string => String(part).padStart(2, '0')
-  return `${pad(shanghaiTime.getUTCMonth() + 1)}/${pad(shanghaiTime.getUTCDate())} ${pad(shanghaiTime.getUTCHours())}:${pad(shanghaiTime.getUTCMinutes())}`
+    },
+    ({ month, day, hour, minute }) => `${month}/${day} ${hour}:${minute}`,
+  )
 }
 
 function formatRemainingTime(expireTime: number | undefined): string {

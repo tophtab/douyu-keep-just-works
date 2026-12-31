@@ -4,21 +4,15 @@ import * as path from 'node:path'
 import process from 'node:process'
 import { normalizeDockerConfig } from '../core/config-normalization'
 import type { DockerConfig, LoginCookiesConfig } from '../core/types'
+import { asRecord } from '../core/value-coercion'
+import type { UnknownRecord } from '../core/value-coercion'
 import { jsonEquals } from './config-equality'
 import { TASK_TYPES } from './task-metadata'
 
-type UnknownRecord = Record<string, unknown>
-
 export type DockerConfigUpdate = Partial<DockerConfig>
 
-function asRecord(value: unknown): UnknownRecord | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as UnknownRecord
-    : undefined
-}
-
 function hasOwn(record: UnknownRecord | undefined, key: string): boolean {
-  return Boolean(record && Object.prototype.hasOwnProperty.call(record, key))
+  return Boolean(record && Object.hasOwn(record, key))
 }
 
 export function loadConfigFromDisk(configPath: string): DockerConfig | null {

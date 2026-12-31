@@ -1,5 +1,10 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { requestJson } from './request'
+import {
+  createShanghaiDateTimeFormat,
+  formatWithShanghaiFallback,
+  parseValidDate,
+} from './shanghai-formatter'
 import { showToast } from './toast'
 
 export interface PasswordInfo {
@@ -14,8 +19,7 @@ const SOURCE_LABELS: Record<PasswordInfo['source'], string> = {
   default: '初始密码',
 }
 
-const PASSWORD_TIME_FORMATTER = new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Asia/Shanghai',
+const PASSWORD_TIME_FORMATTER = createShanghaiDateTimeFormat('sv-SE', {
   year: 'numeric',
   month: '2-digit',
   day: '2-digit',
@@ -29,11 +33,16 @@ export function formatPasswordTime(value?: string): string {
   if (!value) {
     return '—'
   }
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) {
+  const date = parseValidDate(value)
+  if (!date) {
     return value
   }
-  return PASSWORD_TIME_FORMATTER.format(date)
+  return formatWithShanghaiFallback(
+    PASSWORD_TIME_FORMATTER,
+    date,
+    (formatter, target) => formatter.format(target),
+    ({ year, month, day, hour, minute, second }) => `${year}-${month}-${day} ${hour}:${minute}:${second}`,
+  )
 }
 
 function passwordStrength(password: string): { level: 'weak' | 'medium' | 'strong', text: string } {

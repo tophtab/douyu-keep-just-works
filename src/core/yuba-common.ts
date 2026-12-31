@@ -21,7 +21,7 @@ export function readString(value: unknown, fallback = ''): string {
 }
 
 function hasAnyPayloadField(payload: YubaBody, names: string[]): boolean {
-  return names.some(name => Object.prototype.hasOwnProperty.call(payload, name) && payload[name] !== null && payload[name] !== undefined)
+  return names.some(name => Object.hasOwn(payload, name) && payload[name] !== null && payload[name] !== undefined)
 }
 
 export function assertYubaPayloadFields(payload: YubaBody, fields: Array<{ label: string; names: string[] }>, messagePrefix: string): void {

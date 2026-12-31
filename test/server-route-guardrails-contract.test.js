@@ -258,7 +258,7 @@ test('createServer protects config route and keeps overview summary free of conf
     })
     assert.equal(overview.response.status, 200)
     assert.equal(overview.body.passportConfigured, true)
-    assert.equal(Object.prototype.hasOwnProperty.call(overview.body, 'cookieCloudConfigured'), false)
+    assert.equal(Object.hasOwn(overview.body, 'cookieCloudConfigured'), false)
     const overviewJson = JSON.stringify(overview.body)
     assert.equal(overviewJson.includes('main-auth-redacted-secret-value'), false)
     assert.equal(overviewJson.includes('passport-ltp0-redacted-secret-value'), false)
@@ -454,7 +454,7 @@ test('createServer keeps local cookie diagnostics and removes cloud-only routes'
     assert.equal(check.response.status, 200)
     assert.equal(check.body.main.ready, true)
     assert.equal(check.body.yuba.cookieReady, true)
-    assert.equal(Object.prototype.hasOwnProperty.call(check.body, 'source'), false)
+    assert.equal(Object.hasOwn(check.body, 'source'), false)
     assert.deepEqual(calls.inspectCookieSource, [[]])
 
     const persist = await fetch(`${baseUrl}/api/cookie-source/persist`, {
@@ -694,4 +694,58 @@ test('createServer centralized error handler returns generic responses without l
     assert.equal(pageErrorText.includes('sensitive-internal-secret-boom'), false)
     assert.equal(pageErrorText.includes('at '), false)
   })
+})
+
+test('shared WebUI route definitions and path normalization stay aligned across server and client modules', () => {
+  const sharedRoutes = loadTypeScriptModule('src/docker/webui-routes.ts')
+  const serverWebUi = loadTypeScriptModule('src/docker/webui.ts')
+  const serverRoutes = loadTypeScriptModule('src/docker/server-webui-routes.ts')
+  const clientNavigation = loadTypeScriptModule('src/docker/webui/navigation.ts', {
+    vue: {
+      computed: fn => ({ value: fn() }),
+      nextTick: async () => {},
+      onBeforeUnmount: () => {},
+      onMounted: () => {},
+      ref: value => ({ value }),
+    },
+  })
+
+  assert.deepEqual(serverWebUi.DOCKER_WEBUI_PAGE_ROUTES, sharedRoutes.DOCKER_WEBUI_PAGE_ROUTES)
+  assert.equal(typeof clientNavigation.normalizePagePath, 'function')
+
+  // Root and empty paths normalize to '/' and match server page routing
+  for (const rootCandidate of ['', '/', '///']) {
+    assert.equal(sharedRoutes.normalizePagePath(rootCandidate), '/')
+    assert.equal(clientNavigation.normalizePagePath(rootCandidate), '/')
+    assert.equal(serverRoutes.isDockerWebUiPagePath(rootCandidate), true)
+  }
+
+  // Canonical paths and trailing-slash variants agree across server and client
+  const normalizedDefaults = clientNavigation.normalizePageRoutes({})
+  assert.deepEqual(normalizedDefaults, sharedRoutes.DOCKER_WEBUI_PAGE_ROUTES)
+  for (const [tab, routePath] of Object.entries(sharedRoutes.DOCKER_WEBUI_PAGE_ROUTES)) {
+    assert.equal(normalizedDefaults[tab], routePath)
+    assert.equal(serverRoutes.isDockerWebUiPagePath(routePath), true)
+    assert.equal(serverRoutes.isDockerWebUiPagePath(`${routePath}/`), true)
+    assert.equal(serverRoutes.isDockerWebUiPagePath(`${routePath}///`), true)
+    assert.equal(sharedRoutes.normalizePagePath(`${routePath}///`), routePath)
+  }
+
+  // Partial pageRoutes preserve defaults for omitted tabs and normalize provided overrides
+  const partialNormalized = clientNavigation.normalizePageRoutes({
+    logs: '/Logs///',
+    login: '',
+  })
+  assert.equal(partialNormalized.logs, '/Logs')
+  assert.equal(partialNormalized.login, sharedRoutes.DOCKER_WEBUI_PAGE_ROUTES.login)
+  assert.equal(partialNormalized.overview, sharedRoutes.DOCKER_WEBUI_PAGE_ROUTES.overview)
+
+  // Unknown paths are rejected by server route matching and still normalized cleanly
+  for (const unknownPath of ['/unknown', '/Configurations/DoesNotExist/', '/api/config']) {
+    assert.equal(serverRoutes.isDockerWebUiPagePath(unknownPath), false)
+    assert.equal(
+      clientNavigation.normalizePagePath(unknownPath),
+      sharedRoutes.normalizePagePath(unknownPath),
+    )
+  }
 })

@@ -2,9 +2,15 @@ import { sleep } from './api'
 import { errorMessage } from './errors'
 import { computeGiftCountOfNumber, computeGiftCountOfProportion } from './gift'
 import { loadGiftNumber, sendGifts } from './job-gift-utils'
+import type { GiftSendHooks } from './job-gift-utils'
 import type { GiftSendJobs, JobConfig, Logger } from './types'
 
-export async function executeKeepaliveJob(config: JobConfig, cookie: string, log: Logger): Promise<void> {
+export async function executeKeepaliveJob(
+  config: JobConfig,
+  cookie: string,
+  log: Logger,
+  options?: GiftSendHooks,
+): Promise<void> {
   log('开始执行保活任务')
   const roomIds = Object.keys(config.roomAllocations).map(Number)
   const number = await loadGiftNumber({ cookie, log, prefix: '正在获取当前荧光棒数量...', candidateRoomIds: roomIds })
@@ -26,5 +32,11 @@ export async function executeKeepaliveJob(config: JobConfig, cookie: string, log
     return
   }
 
-  await sendGifts({ jobs, cookie, log })
+  await sendGifts({
+    jobs,
+    cookie,
+    log,
+    onBeforeSend: options?.onBeforeSend,
+    onGiftSent: options?.onGiftSent,
+  })
 }

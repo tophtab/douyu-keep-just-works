@@ -189,6 +189,14 @@ export function useAuthSession(options: AuthSessionOptions) {
 
   function startAuthSession(): void {
     stripWebPasswordFromUrl()
+    if (options.initialAuthenticated) {
+      authChecked.value = true
+      submittingLogin.value = false
+      loginError.value = ''
+      setAuthenticated(true)
+      void loadProtectedData()
+      return
+    }
     void loadAuthStatus()
   }
 

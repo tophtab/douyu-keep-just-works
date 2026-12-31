@@ -4,11 +4,14 @@ const { loadTypeScriptModule } = require('./helpers/typescript-module-loader')
 
 let fansResult = []
 let fansError = null
+let historyResult = []
+let historyError = null
 let probeResult = []
 let discoveryCalls = 0
 let historyCalls = 0
 let fansCalls = 0
 let probeCalls = 0
+let selectCalls = []
 let fansGate = null
 let followedGate = null
 let historyGate = null
@@ -45,9 +48,18 @@ const CAP = loadTypeScriptModule('src/core/double-card-cap.ts', {
       if (historyGate) {
         await historyGate
       }
-      return []
+      if (historyError) {
+        throw historyError
+      }
+      return historyResult
     },
-    selectProbeCandidates: () => candidateGroups,
+    selectProbeCandidates: (options) => {
+      selectCalls.push(options)
+      if (options.followed.length === 0) {
+        return { history: candidateGroups.history, followed: [] }
+      }
+      return candidateGroups
+    },
   },
   './fans-cap': {
     fetchFanCapsViaWs: async (options) => {
@@ -61,11 +73,14 @@ const CAP = loadTypeScriptModule('src/core/double-card-cap.ts', {
 function reset(options) {
   fansResult = options.fans
   fansError = null
+  historyResult = []
+  historyError = null
   probeResult = options.probes
   discoveryCalls = 0
   historyCalls = 0
   fansCalls = 0
   probeCalls = 0
+  selectCalls = []
   fansGate = null
   followedGate = null
   historyGate = null
@@ -93,24 +108,48 @@ test('scanFanCapSnapshot probes again on every run instead of reusing the day ca
   assert.equal(probeCalls, 2)
 })
 
-test('scanFanCapSnapshot uses the first history candidate without checking live status', async () => {
+test('scanFanCapSnapshot uses the first history candidate without fetching followed rooms', async () => {
   reset({ fans: [], probes: [{ roomId: 700, cap: 12000, today: 25 }] })
+  historyResult = [{ roomId: 700, elapsedSeconds: 50000 }]
   candidateGroups = { history: [700], followed: [71415] }
 
   const snapshot = await CAP.scanFanCapSnapshot({ cookie: 'a', log: () => {}, requiredRoomIds: ['71415'] })
 
   assert.deepEqual(snapshot, { caps: { 700: 12000 }, today: { 700: 25 } })
   assert.equal(probedRoomId, 700)
+  assert.equal(historyCalls, 1)
+  assert.equal(discoveryCalls, 0)
 })
 
-test('scanFanCapSnapshot falls back to followed rooms when there is no history candidate', async () => {
+test('scanFanCapSnapshot falls back to followed rooms when there is no history candidate and preserves history exclusion', async () => {
   reset({ fans: [{ roomId: 71415, today: 30 }], probes: [{ roomId: 71415, cap: 12000, today: 25 }] })
+  historyResult = [{ roomId: 99999, elapsedSeconds: 600 }]
   candidateGroups = { history: [], followed: [71415] }
 
   const snapshot = await CAP.scanFanCapSnapshot({ cookie: 'a', log: () => {}, requiredRoomIds: ['71415'] })
 
   assert.deepEqual(snapshot, { caps: { 71415: 12000 }, today: { 71415: 30 } })
   assert.equal(probedRoomId, 71415)
+  assert.equal(historyCalls, 1)
+  assert.equal(discoveryCalls, 1)
+  assert.equal(selectCalls.length, 2)
+  assert.deepEqual(selectCalls[1].history, historyResult)
+  assert.equal(selectCalls[1].followed.length, 1)
+})
+
+test('scanFanCapSnapshot falls back to followed rooms when watch history fails', async () => {
+  reset({ fans: [{ roomId: 71415, today: 30 }], probes: [{ roomId: 71415, cap: 12000, today: 25 }] })
+  historyError = new Error('history unavailable')
+  candidateGroups = { history: [], followed: [71415] }
+  const logs = []
+
+  const snapshot = await CAP.scanFanCapSnapshot({ cookie: 'a', log: message => logs.push(message), requiredRoomIds: ['71415'] })
+
+  assert.deepEqual(snapshot, { caps: { 71415: 12000 }, today: { 71415: 30 } })
+  assert.equal(probedRoomId, 71415)
+  assert.equal(historyCalls, 1)
+  assert.equal(discoveryCalls, 1)
+  assert.ok(logs.some(message => message.includes('获取观看历史失败')))
 })
 
 test('refreshFanCapToday refreshes today without probing the cap again', async () => {
@@ -143,36 +182,73 @@ test('scanFanCapSnapshot uses WS today when the fans list is unavailable', async
   assert.deepEqual(snapshot, { caps: { 71415: 12000 }, today: { 71415: 25 } })
 })
 
-test('scanFanCapSnapshot starts fans, followed rooms, and history requests together', async () => {
+test('scanFanCapSnapshot starts fans and history requests together and defers followed rooms until fallback', async () => {
   reset({ fans: [{ roomId: 71415, today: 30 }], probes: [{ roomId: 71415, cap: 12000, today: 25 }] })
-  let releaseRequests
-  let notifyRequestsStarted
-  const requestsStarted = new Promise((resolve) => {
-    notifyRequestsStarted = resolve
+  let releaseFans
+  let releaseHistory
+  let releaseFollowed
+  let notifyInitialStarted
+  let notifyFollowedStarted
+  const initialStarted = new Promise((resolve) => {
+    notifyInitialStarted = resolve
   })
-  const gate = new Promise((resolve) => {
-    releaseRequests = resolve
+  const followedStarted = new Promise((resolve) => {
+    notifyFollowedStarted = resolve
+  })
+  fansGate = new Promise((resolve) => {
+    releaseFans = resolve
+  })
+  historyGate = new Promise((resolve) => {
+    releaseHistory = resolve
+  })
+  followedGate = new Promise((resolve) => {
+    releaseFollowed = resolve
   })
   onRequestStart = () => {
-    if (fansCalls + discoveryCalls + historyCalls === 3) {
-      notifyRequestsStarted()
+    if (fansCalls === 1 && historyCalls === 1) {
+      notifyInitialStarted()
+    }
+    if (discoveryCalls === 1) {
+      notifyFollowedStarted()
     }
   }
-  fansGate = gate
-  followedGate = gate
-  historyGate = gate
 
   const pending = CAP.scanFanCapSnapshot({ cookie: 'a', log: () => {}, requiredRoomIds: ['71415'] })
-  await requestsStarted
+  await initialStarted
   assert.equal(fansCalls, 1)
-  assert.equal(discoveryCalls, 1)
   assert.equal(historyCalls, 1)
+  assert.equal(discoveryCalls, 0)
   assert.equal(probeCalls, 0)
 
-  releaseRequests()
+  releaseHistory()
+  await followedStarted
+  assert.equal(discoveryCalls, 1)
+  assert.equal(probeCalls, 0)
+
+  releaseFans()
+  releaseFollowed()
   const snapshot = await pending
   assert.deepEqual(snapshot, { caps: { 71415: 12000 }, today: { 71415: 30 } })
   assert.equal(probeCalls, 1)
+})
+
+test('scanFanCapSnapshot uses custom loadFansList loader when provided', async () => {
+  reset({ fans: [{ roomId: 71415, today: 999 }], probes: [{ roomId: 71415, cap: 12000, today: 25 }] })
+  let customLoaderCalls = 0
+
+  const snapshot = await CAP.scanFanCapSnapshot({
+    cookie: 'a',
+    log: () => {},
+    requiredRoomIds: ['71415'],
+    loadFansList: async () => {
+      customLoaderCalls += 1
+      return [{ roomId: 71415, today: 42 }]
+    },
+  })
+
+  assert.deepEqual(snapshot, { caps: { 71415: 12000 }, today: { 71415: 42 } })
+  assert.equal(customLoaderCalls, 1)
+  assert.equal(fansCalls, 0)
 })
 
 test('scanFanCapSnapshot rejects a missing today value for a known-cap room', async () => {

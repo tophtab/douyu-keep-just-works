@@ -92,7 +92,7 @@ test('saveConfigToDiskAsync serializes concurrent writes per path, preserves lat
   }
 })
 
-test('run-history async queue coalesces rapid recordTaskRun/clearRunHistory calls and flushes cleanly', async () => {
+test('run-history async queue coalesces rapid recordTaskRun calls and flushes cleanly', async () => {
   const tmpDir = makeTempDir('douyu-run-history-')
   const historyPath = path.join(tmpDir, 'run-history.json')
 
@@ -142,11 +142,6 @@ test('run-history async queue coalesces rapid recordTaskRun/clearRunHistory call
     )
     assert.equal(fs.statSync(historyPath).mode & 0o777, 0o600)
     assert.deepEqual(fs.readdirSync(tmpDir), ['run-history.json'])
-
-    // Clear and flush removes the file asynchronously
-    notify.clearRunHistory()
-    await notify.flushRunHistory()
-    assert.equal(fs.existsSync(historyPath), false)
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }

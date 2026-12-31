@@ -1,16 +1,9 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { DOCKER_WEBUI_PAGE_ROUTES, normalizePagePath } from '../webui-routes'
+import type { WebUiPageTab } from '../webui-routes'
 
-export type WebUiPageTab
-  = | 'overview'
-    | 'login'
-    | 'collect'
-    | 'keepalive'
-    | 'double-card'
-    | 'expiring-gift'
-    | 'yuba'
-    | 'push'
-    | 'security'
-    | 'logs'
+export { normalizePagePath }
+export type { WebUiPageTab }
 
 export interface WebUiPageMeta {
   key: WebUiPageTab
@@ -27,19 +20,6 @@ interface NavigationOptions {
 }
 
 type WebUiPageRoutes = Partial<Record<WebUiPageTab, string>>
-
-const DEFAULT_PAGE_ROUTES: Record<WebUiPageTab, string> = {
-  'overview': '/',
-  'login': '/Configurations/LoginConfig',
-  'collect': '/Configurations/CollectGiftConfig',
-  'keepalive': '/Configurations/DailyJobConfig',
-  'double-card': '/Configurations/DoubleCardConfig',
-  'expiring-gift': '/Configurations/ExpiringGiftConfig',
-  'yuba': '/Configurations/YubaCheckInConfig',
-  'push': '/Configurations/PushReportConfig',
-  'security': '/Configurations/SecurityConfig',
-  'logs': '/Logs',
-}
 
 export const WEBUI_PAGE_TABS: WebUiPageMeta[] = [
   {
@@ -107,13 +87,6 @@ export function formatDocumentTitle(authenticated: boolean, pageTitle: string, a
   return `${safePageTitle} - ${safeAppName}`
 }
 
-export function normalizePagePath(path: string): string {
-  if (!path || path === '/') {
-    return '/'
-  }
-  return path.replace(/\/+$/, '') || '/'
-}
-
 export function isWebUiPageTab(value: string): value is WebUiPageTab {
   return PAGE_META_BY_TAB.has(value as WebUiPageTab)
 }
@@ -123,9 +96,9 @@ export function normalizePageRoutes(routes: WebUiPageRoutes): Record<WebUiPageTa
     const route = routes[tab.key]
     normalizedRoutes[tab.key] = typeof route === 'string' && route
       ? normalizePagePath(route)
-      : DEFAULT_PAGE_ROUTES[tab.key]
+      : DOCKER_WEBUI_PAGE_ROUTES[tab.key]
     return normalizedRoutes
-  }, { ...DEFAULT_PAGE_ROUTES })
+  }, { ...DOCKER_WEBUI_PAGE_ROUTES })
 }
 
 export function usePageNavigation(pageRoutes: WebUiPageRoutes) {

@@ -25,7 +25,6 @@ import type { TaskType } from './task-metadata'
  * 飞书卡片 header.template 只接受预设色名，没有自定义 hex，所以用最接近的 `orange`，
  * 正文里的强调再用 <font color='orange'> 加深。
  */
-export const DOUYU_ORANGE = '#FF5D23'
 const CARD_TEMPLATE = 'orange'
 const NOTIFY_TIMEOUT_MS = 15000
 const MAX_LOGS_PER_RUN = 40
@@ -138,10 +137,6 @@ function readMagicPushSettings(): MagicPushSettings | null {
   return { baseUrl, token, mode: 'card', source: 'env' }
 }
 
-export function isMagicPushEnabled(): boolean {
-  return readMagicPushSettings() !== null
-}
-
 // ---------------------------------------------------------------- 任务运行记录
 
 const runHistory: Map<string, TaskRunRecord[]> = new Map()
@@ -150,11 +145,7 @@ const runHistory: Map<string, TaskRunRecord[]> = new Map()
 export const RUN_HISTORY_DAYS = 30
 let runHistoryPath: string | null = null
 
-type RunHistoryWriteAction
-  = | { type: 'persist', filePath: string }
-    | { type: 'clear', filePath: string }
-
-let pendingRunHistoryAction: RunHistoryWriteAction | null = null
+let pendingRunHistoryFilePath: string | null = null
 let runHistoryWritePromise: Promise<void> | null = null
 
 function nowIso(): string {
@@ -184,34 +175,25 @@ function scheduleRunHistoryFlush(): void {
   }
   runHistoryWritePromise = drainRunHistoryQueue().finally(() => {
     runHistoryWritePromise = null
-    if (pendingRunHistoryAction) {
+    if (pendingRunHistoryFilePath) {
       scheduleRunHistoryFlush()
     }
   })
 }
 
 async function drainRunHistoryQueue(): Promise<void> {
-  while (pendingRunHistoryAction) {
-    const action = pendingRunHistoryAction
-    pendingRunHistoryAction = null
+  while (pendingRunHistoryFilePath) {
+    const filePath = pendingRunHistoryFilePath
+    pendingRunHistoryFilePath = null
 
-    if (action.type === 'clear') {
-      try {
-        await fs.promises.rm(action.filePath, { force: true })
-      } catch {
-        // 忽略
-      }
-      continue
-    }
-
-    const tmp = `${action.filePath}.${process.pid}.${randomUUID()}.tmp`
+    const tmp = `${filePath}.${process.pid}.${randomUUID()}.tmp`
     try {
       const payload = serializeRunHistorySnapshot()
       await fs.promises.writeFile(tmp, payload, { encoding: 'utf-8', mode: 0o600 })
       // 本卷（btrfs+trimacl）新建文件默认 0000，写模式参数不生效，必须显式 chmod 后再改名
       await ensureRunHistoryFileMode(tmp, 0o600)
-      await fs.promises.rename(tmp, action.filePath)
-      await ensureRunHistoryFileMode(action.filePath, 0o600)
+      await fs.promises.rename(tmp, filePath)
+      await ensureRunHistoryFileMode(filePath, 0o600)
     } catch {
       await fs.promises.unlink(tmp).catch(() => {})
       // 落盘失败不影响任务本身，只是重启后日报会缺历史
@@ -223,13 +205,13 @@ function persistRunHistory(): void {
   if (!runHistoryPath) {
     return
   }
-  pendingRunHistoryAction = { type: 'persist', filePath: runHistoryPath }
+  pendingRunHistoryFilePath = runHistoryPath
   scheduleRunHistoryFlush()
 }
 
 /** 等待所有排队中的任务历史异步落盘完成（测试与退出时使用） */
 export async function flushRunHistory(): Promise<void> {
-  if (pendingRunHistoryAction && !runHistoryWritePromise) {
+  if (pendingRunHistoryFilePath && !runHistoryWritePromise) {
     scheduleRunHistoryFlush()
   }
   let pending = runHistoryWritePromise
@@ -340,10 +322,6 @@ export function getTodayLastRun(type: string): TaskRunRecord | undefined {
   return getLastRunOnDay(type, shanghaiDayKey(new Date()))
 }
 
-export function getAllTodayRuns(): Record<string, TaskRunRecord | undefined> {
-  return getAllRunsForDay(shanghaiDayKey(new Date()))
-}
-
 /**
  * 取某一天的全部执行记录（不只是每个任务最后一次）。
  * 日报里的「赠送明细」需要把一天里 4 次双倍卡都算进去，只用最后一次会少算。
@@ -379,14 +357,6 @@ export function currentDayKey(): string {
  */
 export function previousDayKey(): string {
   return shanghaiDayKey(new Date(Date.now() - 24 * 60 * 60 * 1000))
-}
-
-export function clearRunHistory(): void {
-  runHistory.clear()
-  if (runHistoryPath) {
-    pendingRunHistoryAction = { type: 'clear', filePath: runHistoryPath }
-    scheduleRunHistoryFlush()
-  }
 }
 
 // ---------------------------------------------------------------- 卡片构造
@@ -668,85 +638,6 @@ export async function sendCard(args: {
   } catch (error: unknown) {
     return { ok: false, error: sanitizePushError(error, settings.token) }
   }
-}
-
-// ---------------------------------------------------------------- 登录态区块
-
-function cookieStatusRows(status: CookieStatusSummary): Array<{ item: string, state: string, detail: string }> {
-  const rows: Array<{ item: string, state: string, detail: string }> = []
-
-  rows.push({
-    item: 'LTP0 长效凭证',
-    state: status.ltp0Present ? '正常' : '缺失',
-    detail: status.ltp0Present ? '可自动续期' : '需要重新扫码登录',
-  })
-
-  rows.push({
-    item: '主站登录态',
-    state: status.mainReady ? '正常' : '不完整',
-    detail: status.mainReady ? 'acf_* 字段齐全' : `缺少 ${status.mainMissingKeys.join(', ')}`,
-  })
-
-  rows.push({
-    item: '鱼吧登录态',
-    state: status.yubaReady ? '正常' : '不完整',
-    detail: status.yubaReady ? '可用于鱼吧签到' : `缺少 ${status.yubaMissingKeys.join(', ')}`,
-  })
-
-  rows.push({
-    item: 'Cookie 数量',
-    state: String(status.cookieCount),
-    detail: '来源本地扫码快照',
-  })
-
-  return rows
-}
-
-/** 构造「登录状态」卡片元素（表格 + 更新时间脚注） */
-export function buildCookieStatusElements(status: CookieStatusSummary | undefined): CardElement[] {
-  if (!status) {
-    return [
-      { tag: 'markdown', content: '**🍪 登录状态**\n<font color=\'grey\'>未获取到登录态信息</font>' },
-    ]
-  }
-
-  if (status.error) {
-    return [
-      { tag: 'markdown', content: '**🍪 登录状态**' },
-      { tag: 'markdown', content: `<font color='red'>读取失败：${status.error.slice(0, 120)}</font>` },
-    ]
-  }
-
-  const healthy = status.ltp0Present && status.mainReady
-  const elements: CardElement[] = [
-    {
-      tag: 'markdown',
-      content: healthy
-        ? `**🍪 登录状态** · <font color='green'>✅ 正常</font>`
-        : `**🍪 登录状态** · <font color='red'>⚠️ 需要处理</font>`,
-    },
-    {
-      tag: 'table',
-      page_size: 5,
-      row_height: 'low',
-      header_style: { background_style: 'orange', bold: true, text_align: 'left' },
-      columns: [
-        { name: 'item', display_name: '项目', data_type: 'text' },
-        { name: 'state', display_name: '状态', data_type: 'text' },
-        { name: 'detail', display_name: '说明', data_type: 'text' },
-      ],
-      rows: cookieStatusRows(status),
-    },
-  ]
-
-  if (status.updatedAt) {
-    elements.push({
-      tag: 'markdown',
-      content: `<font color='grey'>快照更新：${formatTime(status.updatedAt)}</font>`,
-    })
-  }
-
-  return elements
 }
 
 async function sendText(

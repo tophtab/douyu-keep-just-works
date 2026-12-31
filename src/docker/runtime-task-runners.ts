@@ -1,13 +1,16 @@
+import { getFansList } from '../core/api'
 import { errorMessage } from '../core/errors'
 import { executeCollectGiftJob, executeDoubleCardJob, executeExpiringGiftJob, executeKeepaliveJob, executeYubaCheckInJob } from '../core/job'
-import type { DockerConfig, DoubleCardConfig, ExpiringGiftConfig, JobConfig, TaskRunRecord, YubaCheckInConfig } from '../core/types'
+import type { DoubleCardJobOptions } from '../core/double-card-job'
+import type { GiftSendHooks } from '../core/job-gift-utils'
+import type { DockerConfig, DoubleCardConfig, ExpiringGiftConfig, Fans, JobConfig, TaskRunRecord, YubaCheckInConfig } from '../core/types'
 import type { StatusCacheScope } from './runtime-cache'
 import { MAIN_DOUYU_URL, YUBA_DOUYU_URL } from './runtime-constants'
 import type { CookieRecoverySnapshot } from './runtime-cookie-recovery'
 import { getTaskLabel, getTaskNotConfiguredMessage, createTaskRecord, getTriggerableTaskConfig } from './task-metadata'
 import type { TaskType } from './task-metadata'
 import { recordTaskRun, sendTaskRunCard } from './runtime-notify'
-import { diffIntimacy, snapshotIntimacy } from './runtime-fans-intimacy'
+import { buildIntimacySnapshot, diffIntimacy, snapshotIntimacy } from './runtime-fans-intimacy'
 import type { IntimacySnapshot } from './runtime-fans-intimacy'
 
 type TaskLoggerMap = Record<TaskType, (message: string) => void>
@@ -57,21 +60,29 @@ async function safeSnapshotIntimacy(resolveCookie: () => string): Promise<Intima
   }
 }
 
-type RuntimeTaskRunner = (config: DockerConfig[TaskType], deps: RuntimeTaskRunnerDeps) => Promise<void>
+interface GiftTaskExecutionHooks {
+  createJobOptions: (cookie: string) => DoubleCardJobOptions
+}
 
-const runtimeTaskRunners: Record<TaskType, RuntimeTaskRunner> = createTaskRecord(type => async (config, deps) => {
+type RuntimeTaskRunner = (
+  config: DockerConfig[TaskType],
+  deps: RuntimeTaskRunnerDeps,
+  giftHooks?: GiftTaskExecutionHooks,
+) => Promise<void>
+
+const runtimeTaskRunners: Record<TaskType, RuntimeTaskRunner> = createTaskRecord(type => async (config, deps, giftHooks) => {
   switch (type) {
     case 'collectGift':
       await runCollectGiftTask(deps)
       return
     case 'keepalive':
-      await runKeepaliveTask(config as JobConfig, deps)
+      await runKeepaliveTask(config as JobConfig, deps, giftHooks)
       return
     case 'doubleCard':
-      await runDoubleCardTask(config as DoubleCardConfig, deps)
+      await runDoubleCardTask(config as DoubleCardConfig, deps, giftHooks)
       return
     case 'expiringGift':
-      await runExpiringGiftTask(config as ExpiringGiftConfig, deps)
+      await runExpiringGiftTask(config as ExpiringGiftConfig, deps, giftHooks)
       return
     case 'yubaCheckIn':
       await runYubaCheckInTask(config as YubaCheckInConfig, deps)
@@ -126,26 +137,69 @@ export async function runRuntimeTask(
     },
   }
 
-  // 送礼类任务：执行前后各读一次粉丝牌，差值即本次亲密度增量
+  // 送礼类任务：按需在首次读粉丝牌/首次送礼前抓一次前置快照，实际送出礼物且前置快照有效时再抓后置快照算增量
   const trackIntimacy = GIFT_TASK_TYPES.has(type)
-  const beforeIntimacy = trackIntimacy
-    ? await safeSnapshotIntimacy(() => deps.resolveCookieForUrl(MAIN_DOUYU_URL))
-    : null
+  let beforeSnapshotCookie: string | null = null
+  let beforeFansPromise: Promise<Fans[]> | null = null
+  let beforeIntimacy: IntimacySnapshot | null = null
+  let sentAnyGift = false
+
+  const loadBeforeFans = (cookie: string): Promise<Fans[]> => {
+    if (beforeFansPromise === null || (!sentAnyGift && beforeSnapshotCookie !== cookie)) {
+      beforeSnapshotCookie = cookie
+      beforeIntimacy = null
+      const request = getFansList(cookie).then((fans) => {
+        if (beforeSnapshotCookie === cookie) {
+          beforeIntimacy = buildIntimacySnapshot(fans)
+        }
+        return fans
+      })
+      request.catch(() => {})
+      beforeFansPromise = request
+    }
+    return beforeFansPromise
+  }
+
+  const giftHooks: GiftTaskExecutionHooks | undefined = trackIntimacy
+    ? {
+        createJobOptions: (cookie: string): DoubleCardJobOptions => ({
+          loadFansList: () => loadBeforeFans(cookie),
+          onBeforeSend: async () => {
+            try {
+              await loadBeforeFans(cookie)
+            } catch {
+              // 亲密度快照失败不影响送礼执行
+            }
+          },
+          onGiftSent: (count: number) => {
+            if (count > 0) {
+              sentAnyGift = true
+            }
+          },
+        }),
+      }
+    : undefined
+
+  const computeIntimacyAfterRun = async () => {
+    if (!trackIntimacy) {
+      return undefined
+    }
+    if (!sentAnyGift || beforeIntimacy === null) {
+      return []
+    }
+    return diffIntimacy(beforeIntimacy, await safeSnapshotIntimacy(() => deps.resolveCookieForUrl(MAIN_DOUYU_URL)))
+  }
 
   try {
-    await executeRuntimeTask(type, config, recordingDeps)
-    const intimacy = trackIntimacy
-      ? diffIntimacy(beforeIntimacy, await safeSnapshotIntimacy(() => deps.resolveCookieForUrl(MAIN_DOUYU_URL)))
-      : undefined
+    await executeRuntimeTask(type, config, recordingDeps, giftHooks)
+    const intimacy = await computeIntimacyAfterRun()
     const record = recordTaskRun({ type, ok: true, startedAt, logs: collected, intimacy })
     // 定时任务只记录，等每日汇总统一发；手动触发后台推送单次结果，不阻塞锁释放和 HTTP 响应
     if (trigger === 'manual') {
       dispatchManualTaskNotification(record)
     }
   } catch (error: unknown) {
-    const intimacy = trackIntimacy
-      ? diffIntimacy(beforeIntimacy, await safeSnapshotIntimacy(() => deps.resolveCookieForUrl(MAIN_DOUYU_URL)))
-      : undefined
+    const intimacy = await computeIntimacyAfterRun()
     const record = recordTaskRun({ type, ok: false, startedAt, error, logs: collected, intimacy })
     if (trigger === 'manual') {
       dispatchManualTaskNotification(record)
@@ -170,10 +224,15 @@ function captureTaskCookies(resolveCookieForUrl: (targetUrl: string) => string):
   return { main, yuba }
 }
 
-async function executeRuntimeTask(type: TaskType, config: DockerConfig[TaskType], deps: RuntimeTaskRunnerDeps): Promise<void> {
+async function executeRuntimeTask(
+  type: TaskType,
+  config: DockerConfig[TaskType],
+  deps: RuntimeTaskRunnerDeps,
+  giftHooks?: GiftTaskExecutionHooks,
+): Promise<void> {
   const failedCookies = captureTaskCookies(deps.resolveCookieForUrl)
   try {
-    await runtimeTaskRunners[type](config, deps)
+    await runtimeTaskRunners[type](config, deps, giftHooks)
   } catch (error: unknown) {
     const refreshed = await deps.refreshCookieSourceAfterFailure(error, getTaskLabel(type), failedCookies)
     if (!refreshed) {
@@ -181,7 +240,7 @@ async function executeRuntimeTask(type: TaskType, config: DockerConfig[TaskType]
     }
 
     deps.taskLoggers[type]('登录凭证恢复完成，重试本次任务...')
-    await runtimeTaskRunners[type](config, deps)
+    await runtimeTaskRunners[type](config, deps, giftHooks)
   }
 }
 
@@ -207,24 +266,39 @@ export async function runCollectGiftTask(deps: RuntimeTaskRunnerDeps): Promise<v
   })
 }
 
-export async function runKeepaliveTask(config: JobConfig, deps: RuntimeTaskRunnerDeps): Promise<void> {
+export async function runKeepaliveTask(
+  config: JobConfig,
+  deps: RuntimeTaskRunnerDeps,
+  giftHooks?: GiftTaskExecutionHooks,
+): Promise<void> {
   const cookie = deps.resolveCookieForUrl(MAIN_DOUYU_URL)
+  const options: GiftSendHooks | undefined = giftHooks?.createJobOptions(cookie)
   await deps.runAndInvalidateStatusCache('fans', async () => {
-    await executeKeepaliveJob(config, cookie, deps.taskLoggers.keepalive)
+    await executeKeepaliveJob(config, cookie, deps.taskLoggers.keepalive, options)
   })
 }
 
-export async function runDoubleCardTask(config: DoubleCardConfig, deps: RuntimeTaskRunnerDeps): Promise<void> {
+export async function runDoubleCardTask(
+  config: DoubleCardConfig,
+  deps: RuntimeTaskRunnerDeps,
+  giftHooks?: GiftTaskExecutionHooks,
+): Promise<void> {
   const cookie = deps.resolveCookieForUrl(MAIN_DOUYU_URL)
+  const options: DoubleCardJobOptions | undefined = giftHooks?.createJobOptions(cookie)
   await deps.runAndInvalidateStatusCache('fans', async () => {
-    await executeDoubleCardJob(config, cookie, deps.taskLoggers.doubleCard)
+    await executeDoubleCardJob(config, cookie, deps.taskLoggers.doubleCard, options)
   })
 }
 
-export async function runExpiringGiftTask(config: ExpiringGiftConfig, deps: RuntimeTaskRunnerDeps): Promise<void> {
+export async function runExpiringGiftTask(
+  config: ExpiringGiftConfig,
+  deps: RuntimeTaskRunnerDeps,
+  giftHooks?: GiftTaskExecutionHooks,
+): Promise<void> {
   const cookie = deps.resolveCookieForUrl(MAIN_DOUYU_URL)
+  const options: GiftSendHooks | undefined = giftHooks?.createJobOptions(cookie)
   await deps.runAndInvalidateStatusCache('fans', async () => {
-    await executeExpiringGiftJob(config, cookie, deps.taskLoggers.expiringGift)
+    await executeExpiringGiftJob(config, cookie, deps.taskLoggers.expiringGift, options)
   })
 }
 

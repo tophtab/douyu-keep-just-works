@@ -154,7 +154,7 @@ test('runtime-time reads DOCKER_TIMEZONE from runtime-constants at module initia
   assert.equal(runtimeTime.formatScheduleForLog(SAMPLE_ISO), '2026-04-05 16:30:45  (UTC+08:00)')
 })
 
-test('datetime and backpack-display survive Intl.DateTimeFormat constructor failures without crashing on import', () => {
+test('WebUI timestamp modules survive Intl.DateTimeFormat constructor failures without crashing on import', () => {
   withWrappedDateTimeFormat(() => function ThrowingDateTimeFormat() {
     throw new RangeError('unsupported timeZone or hourCycle')
   }, () => {
@@ -166,10 +166,16 @@ test('datetime and backpack-display survive Intl.DateTimeFormat constructor fail
       { giftId: 268, name: '荧光棒', count: 1, intimacy: 1, expireTime: SAMPLE_MS },
     ], 24)
     assert.equal(rows[0].expireText, '04/06 00:30')
+
+    const { formatRunTime } = loadPushReportModule()
+    assert.equal(formatRunTime({ finishedAt: SAMPLE_ISO }), '06/04 00:30:45')
+
+    const { formatPasswordTime } = loadSecurityModule()
+    assert.equal(formatPasswordTime(SAMPLE_ISO), '2026-04-06 00:30:45')
   })
 })
 
-test('datetime and backpack-display fall back to manual UTC+8 formatting when format calls throw', () => {
+test('WebUI timestamp modules fall back to manual UTC+8 formatting when format calls throw', () => {
   withWrappedDateTimeFormat(() => function BrokenFormatter() {
     return {
       format() {
@@ -188,6 +194,12 @@ test('datetime and backpack-display fall back to manual UTC+8 formatting when fo
       { giftId: 268, name: '荧光棒', count: 1, intimacy: 1, expireTime: SAMPLE_MS },
     ], 24)
     assert.equal(rows[0].expireText, '04/06 00:30')
+
+    const { formatRunTime } = loadPushReportModule()
+    assert.equal(formatRunTime({ finishedAt: SAMPLE_ISO }), '06/04 00:30:45')
+
+    const { formatPasswordTime } = loadSecurityModule()
+    assert.equal(formatPasswordTime(SAMPLE_ISO), '2026-04-06 00:30:45')
   })
 })
 

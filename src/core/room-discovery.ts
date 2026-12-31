@@ -1,6 +1,7 @@
 import axios from 'axios'
 import { makeHeaders, withHttpTimeout } from './api'
 import { mapWithConcurrency } from './async'
+import { asRecord, readFiniteNumber } from './value-coercion'
 
 export interface FollowedRoom {
   roomId: number
@@ -21,23 +22,9 @@ const FOLLOW_LIST_PAGE_CONCURRENCY = 5
 const PROBE_HISTORY_SECONDS = 12 * 3600
 const MAX_WATCH_AGE_SECONDS = 28 * 24 * 3600
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined
-}
-
-function toNumber(value: unknown): number | undefined {
-  if (value === null || value === undefined || value === '') {
-    return undefined
-  }
-  const parsed = typeof value === 'number' ? value : Number(String(value).trim())
-  return Number.isFinite(parsed) ? parsed : undefined
-}
-
 function readBusinessError(data: unknown): string | null {
   const record = asRecord(data)
-  const error = toNumber(record?.error)
+  const error = readFiniteNumber(record?.error)
   if (error === undefined || error === 0) {
     return null
   }
@@ -47,7 +34,7 @@ function readBusinessError(data: unknown): string | null {
 
 function normalizeFollowedRoom(item: unknown): FollowedRoom | null {
   const record = asRecord(item)
-  const roomId = toNumber(record?.room_id ?? record?.rid)
+  const roomId = readFiniteNumber(record?.room_id ?? record?.rid)
   if (roomId === undefined || roomId <= 0) {
     return null
   }
@@ -55,7 +42,7 @@ function normalizeFollowedRoom(item: unknown): FollowedRoom | null {
   return {
     roomId,
     name,
-    showStatus: toNumber(record?.show_status) ?? 0,
+    showStatus: readFiniteNumber(record?.show_status) ?? 0,
   }
 }
 
@@ -83,7 +70,7 @@ async function fetchFollowedRoomsPage(
   }
   return {
     list,
-    pageCount: toNumber(payload?.pageCount),
+    pageCount: readFiniteNumber(payload?.pageCount),
   }
 }
 
@@ -177,8 +164,8 @@ export async function getWatchHistory(cookie: string): Promise<WatchHistoryEntry
   const entries: WatchHistoryEntry[] = []
   for (const item of list) {
     const record = asRecord(item)
-    const roomId = toNumber(record?.rid)
-    const elapsedSeconds = toNumber(record?.time)
+    const roomId = readFiniteNumber(record?.rid)
+    const elapsedSeconds = readFiniteNumber(record?.time)
     if (roomId === undefined || roomId <= 0 || elapsedSeconds === undefined || elapsedSeconds < 0) {
       continue
     }

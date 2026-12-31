@@ -2,7 +2,7 @@ import { getFansList } from './api'
 import { errorMessage } from './errors'
 import { fetchFanCapsViaWs } from './fans-cap'
 import { getFollowedRooms, getWatchHistory, selectProbeCandidates } from './room-discovery'
-import type { Logger } from './types'
+import type { Fans, Logger } from './types'
 
 export interface FanCapSnapshot {
   /** 房间 → 当日真实上限（mafim / 100） */
@@ -11,9 +11,13 @@ export interface FanCapSnapshot {
   today: Record<string, number>
 }
 
-async function loadFansToday(cookie: string, log: Logger): Promise<Record<string, number>> {
+async function loadFansToday(
+  cookie: string,
+  log: Logger,
+  loadFansList?: () => Promise<Fans[]>,
+): Promise<Record<string, number>> {
   try {
-    const fans = await getFansList(cookie)
+    const fans = await (loadFansList ? loadFansList() : getFansList(cookie))
     return Object.fromEntries(fans.map(fan => [String(fan.roomId), fan.today]))
   } catch (error) {
     log(`读取粉丝牌今日已获失败: ${errorMessage(error)}`)
@@ -27,16 +31,20 @@ async function discoverProbeRoom(options: {
 }): Promise<number | null> {
   const { cookie, log } = options
 
-  const [followed, history] = await Promise.all([
-    getFollowedRooms(cookie).catch((error: unknown) => {
-      log(`获取关注列表失败: ${errorMessage(error)}`)
-      return []
-    }),
-    getWatchHistory(cookie).catch((error: unknown) => {
-      log(`获取观看历史失败: ${errorMessage(error)}`)
-      return []
-    }),
-  ])
+  const history = await getWatchHistory(cookie).catch((error: unknown) => {
+    log(`获取观看历史失败: ${errorMessage(error)}`)
+    return []
+  })
+  const historyCandidates = selectProbeCandidates({ followed: [], history })
+  if (historyCandidates.history[0] !== undefined) {
+    log(`上限探测: 历史 ${history.length}，历史候选 ${historyCandidates.history.length}`)
+    return historyCandidates.history[0]
+  }
+
+  const followed = await getFollowedRooms(cookie).catch((error: unknown) => {
+    log(`获取关注列表失败: ${errorMessage(error)}`)
+    return []
+  })
   log(`上限探测: 关注 ${followed.length}，直播中 ${followed.filter(room => room.showStatus === 1).length}，历史 ${history.length}`)
 
   const candidates = selectProbeCandidates({ followed, history })
@@ -51,7 +59,7 @@ async function discoverProbeRoom(options: {
 
 /**
  * 每次双倍任务运行都重新探测一次亲密度上限：
- * 关注列表 + 观看历史选探测房间 → 弹幕 `blst` 读全部粉丝牌上限。
+ * 优先观看历史、无候选时再查关注列表选探测房间 → 弹幕 `blst` 读全部粉丝牌上限。
  * 上限会随双倍卡/活动变化，不能沿用当天早先的结果。
  * 任何必要数据不可用都返回 null，调用方回退原有分配。
  */
@@ -59,10 +67,11 @@ export async function scanFanCapSnapshot(options: {
   cookie: string
   log: Logger
   requiredRoomIds: string[]
+  loadFansList?: () => Promise<Fans[]>
 }): Promise<FanCapSnapshot | null> {
-  const { cookie, log, requiredRoomIds } = options
+  const { cookie, log, requiredRoomIds, loadFansList } = options
   const [fansToday, probeRoomId] = await Promise.all([
-    loadFansToday(cookie, log),
+    loadFansToday(cookie, log, loadFansList),
     discoverProbeRoom({ cookie, log }),
   ])
   if (probeRoomId === null) {

@@ -1,5 +1,6 @@
 import axios from 'axios'
 import type { BackpackGiftRow, BackpackStatus, Fans, GiftSendJob, GiftStatus, SendGiftRequestArgs } from './types'
+import { readFiniteNumber, readTrimmedString } from './value-coercion'
 
 export const DOUYU_USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/115.0.0.0 Safari/537.36 Edg/115.0.1901.188'
 export const GLOW_STICK_GIFT_ID = 268
@@ -45,19 +46,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
-function readResponseNumber(value: unknown): number | undefined {
-  if (value === null || value === undefined || value === '') {
-    return undefined
-  }
-
-  const parsed = typeof value === 'number' ? value : Number(String(value).trim())
-  return Number.isFinite(parsed) ? parsed : undefined
-}
-
-function readResponseString(value: unknown): string {
-  return typeof value === 'string' ? value.trim() : ''
-}
-
 function readBackpackString(value: unknown): string {
   if (value === null || value === undefined) {
     return ''
@@ -67,11 +55,11 @@ function readBackpackString(value: unknown): string {
 
 function getDouyuResponseMessage(data: Record<string, unknown>, fallback: string): string {
   const nestedData = isRecord(data.data) ? data.data : {}
-  return readResponseString(data.msg)
-    || readResponseString(data.message)
-    || readResponseString(data.error_msg)
-    || readResponseString(nestedData.msg)
-    || readResponseString(nestedData.message)
+  return readTrimmedString(data.msg)
+    || readTrimmedString(data.message)
+    || readTrimmedString(data.error_msg)
+    || readTrimmedString(nestedData.msg)
+    || readTrimmedString(nestedData.message)
     || fallback
 }
 
@@ -80,12 +68,12 @@ function assertDouyuBusinessSuccess(data: unknown, action: string): Record<strin
     throw new Error(`${action}失败，返回数据格式异常`)
   }
 
-  const errorCode = readResponseNumber(data.error)
+  const errorCode = readFiniteNumber(data.error)
   if (errorCode !== undefined && errorCode !== 0) {
     throw new Error(`${action}失败，接口返回错误码 ${errorCode}: ${getDouyuResponseMessage(data, '无错误信息')}`)
   }
 
-  const code = readResponseNumber(data.code ?? data.status_code)
+  const code = readFiniteNumber(data.code ?? data.status_code)
   if (code !== undefined && code !== 0 && code !== 200) {
     throw new Error(`${action}失败，接口返回状态码 ${code}: ${getDouyuResponseMessage(data, '无错误信息')}`)
   }
@@ -101,8 +89,8 @@ function isHttpAuthError(error: unknown): boolean {
   if (!isRecord(error)) {
     return false
   }
-  const status = readResponseNumber(error.status)
-    ?? (isRecord(error.response) ? readResponseNumber(error.response.status) : undefined)
+  const status = readFiniteNumber(error.status)
+    ?? (isRecord(error.response) ? readFiniteNumber(error.response.status) : undefined)
   return status === 401 || status === 403
 }
 
@@ -139,7 +127,7 @@ function hasBatchInfo(value: unknown): boolean {
 }
 
 function readBackpackNumber(value: unknown, fallback = 0): number {
-  const parsed = readResponseNumber(value)
+  const parsed = readFiniteNumber(value)
   return parsed === undefined ? fallback : parsed
 }
 
@@ -161,7 +149,7 @@ function readBackpackBoolean(value: unknown): boolean {
 }
 
 function normalizeBackpackRow(item: Record<string, unknown>): BackpackGiftRow {
-  const expiry = readResponseNumber(item.expiry)
+  const expiry = readFiniteNumber(item.expiry)
   const expireTime = normalizeUnixTimestamp(
     item.expireTime
     ?? item.expire_time
@@ -217,7 +205,7 @@ export async function getBackpackStatus(cookie: string, candidateRoomIds: number
       })
 
       const dataRecord = isRecord(data) ? data : null
-      const errorCode = dataRecord ? readResponseNumber(dataRecord.error) : undefined
+      const errorCode = dataRecord ? readFiniteNumber(dataRecord.error) : undefined
       if (errorCode !== undefined && errorCode !== 0) {
         const message = getDouyuResponseMessage(dataRecord || {}, '无错误信息')
         const missingKeys = getMissingBackpackCookieKeys(cookie)

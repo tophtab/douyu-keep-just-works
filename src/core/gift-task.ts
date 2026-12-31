@@ -18,7 +18,7 @@ export function countParticipatingDoubleCardRooms(config: {
   const participatingRoomIds = new Set((config.participatingRoomIds || []).map(String))
   let count = 0
   for (const roomId of participatingRoomIds) {
-    if (Object.prototype.hasOwnProperty.call(config.roomAllocations || {}, roomId)) {
+    if (Object.hasOwn(config.roomAllocations || {}, roomId)) {
       count += 1
     }
   }

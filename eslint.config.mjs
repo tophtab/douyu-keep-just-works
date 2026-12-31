@@ -16,7 +16,6 @@ export default antfu({
     'perfectionist/sort-imports': 'off',
     'perfectionist/sort-named-imports': 'off',
     'regexp/match-any': 'off',
-    'e18e/prefer-object-has-own': 'off',
     'no-console': 'off',
     'ts/method-signature-style': 'off',
     'unicorn/new-for-builtins': 'off',

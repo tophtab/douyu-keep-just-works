@@ -1,19 +1,9 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { ThemeMode } from '../core/types'
+import { DOCKER_WEBUI_PAGE_ROUTES } from './webui-routes'
 
-export const DOCKER_WEBUI_PAGE_ROUTES = {
-  'overview': '/',
-  'login': '/Configurations/LoginConfig',
-  'collect': '/Configurations/CollectGiftConfig',
-  'keepalive': '/Configurations/DailyJobConfig',
-  'double-card': '/Configurations/DoubleCardConfig',
-  'expiring-gift': '/Configurations/ExpiringGiftConfig',
-  'yuba': '/Configurations/YubaCheckInConfig',
-  'push': '/Configurations/PushReportConfig',
-  'security': '/Configurations/SecurityConfig',
-  'logs': '/Logs',
-} as const
+export { DOCKER_WEBUI_PAGE_ROUTES }
 
 const APP_NAME = 'DOUYU-KEEP'
 const APP_VERSION = readPackageVersion()

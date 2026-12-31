@@ -48,7 +48,7 @@ function loadTypeScriptModule(relativePath, mocks = {}, cache = new Map()) {
   const requireFromModule = loadedModule.require.bind(loadedModule)
 
   loadedModule.require = function localRequire(name) {
-    if (Object.prototype.hasOwnProperty.call(mocks, name)) {
+    if (Object.hasOwn(mocks, name)) {
       return mocks[name]
     }
     if (name.startsWith('.')) {

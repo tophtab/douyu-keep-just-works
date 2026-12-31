@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useCronPreview } from '../composables/use-cron-preview'
 import { usePushReportPage } from '../push-report'
 import ActionBar from './ActionBar.vue'
@@ -41,9 +41,13 @@ const {
   loadCronPreview,
 } = useCronPreview(() => cron.value)
 
-watch(cron, () => {
+onMounted(() => {
   void ensureCronPreview()
-}, { immediate: true })
+})
+
+watch(snapshot, () => {
+  void ensureCronPreview()
+})
 
 const channelTokenHint = computed(() => (
   channel.value?.tokenSet

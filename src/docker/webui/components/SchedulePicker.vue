@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { CSSProperties } from 'vue'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import type { CloseFocusOptions } from '../composables/use-modal-focus-trap'
 import { useModalFocusTrap } from '../composables/use-modal-focus-trap'
 
@@ -47,9 +47,11 @@ const minuteText = ref('00')
 const secondText = ref('00')
 
 const POPOVER_HEIGHT = 160
+const SCROLL_LISTENER_OPTIONS: AddEventListenerOptions = { capture: true, passive: true }
 
 /** 本组件刚写出的表达式回到 watch 时不必再回填，避免打断正在输入的文本框。 */
 let lastEmitted = ''
+let popoverListenersAttached = false
 
 const hourValues = computed(() => parseNumberList(hourText.value, HOUR_MAX))
 const minuteValue = computed(() => parseSingleValue(minuteText.value, MINUTE_MAX))
@@ -184,7 +186,7 @@ function onSecondInput(event: Event): void {
 /** 弹层挂到 body 上用 fixed 定位，避免被卡片背景/堆叠上下文裁切。 */
 function updatePosition(): void {
   const anchor = trigger.value
-  if (!anchor) {
+  if (!open.value || !anchor) {
     return
   }
   const rect = anchor.getBoundingClientRect()
@@ -234,23 +236,42 @@ function onDocumentPointerDown(event: PointerEvent): void {
   closePopover({ restoreFocus: false })
 }
 
+function attachPopoverListeners(): void {
+  if (popoverListenersAttached) {
+    return
+  }
+  document.addEventListener('pointerdown', onDocumentPointerDown)
+  window.addEventListener('resize', updatePosition)
+  window.addEventListener('scroll', updatePosition, SCROLL_LISTENER_OPTIONS)
+  popoverListenersAttached = true
+}
+
+function detachPopoverListeners(): void {
+  if (!popoverListenersAttached) {
+    return
+  }
+  document.removeEventListener('pointerdown', onDocumentPointerDown)
+  window.removeEventListener('resize', updatePosition)
+  window.removeEventListener('scroll', updatePosition, SCROLL_LISTENER_OPTIONS)
+  popoverListenersAttached = false
+}
+
 watch(() => props.modelValue, syncFromCron, { immediate: true })
 watch([hourInvalid, minuteInvalid, secondInvalid], () => {
   if (open.value) {
     void nextTick(updatePosition)
   }
 })
-
-onMounted(() => {
-  document.addEventListener('pointerdown', onDocumentPointerDown)
-  window.addEventListener('resize', updatePosition)
-  window.addEventListener('scroll', updatePosition, true)
+watch(open, (isOpen) => {
+  if (isOpen) {
+    attachPopoverListeners()
+    return
+  }
+  detachPopoverListeners()
 })
 
 onBeforeUnmount(() => {
-  document.removeEventListener('pointerdown', onDocumentPointerDown)
-  window.removeEventListener('resize', updatePosition)
-  window.removeEventListener('scroll', updatePosition, true)
+  detachPopoverListeners()
 })
 </script>
 

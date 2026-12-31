@@ -302,3 +302,99 @@ test('DockerRuntimeCache.buildFansStatusSnapshot preserves non-credential gift e
   assert.deepEqual(recoveredSnapshot.gift, { count: 1 })
   assert.equal(recoveredSnapshot.fans.length, 8)
 })
+
+test('forced two-step fan status refresh calls getFansList once and still refreshes gift and double-card details', async () => {
+  let fansListCalls = 0
+  let giftCalls = 0
+  let doubleCardCalls = 0
+  const { DockerRuntimeCache } = loadTypeScriptModule('src/docker/runtime-cache.ts', {
+    '../core/api': {
+      getFansList: async () => {
+        fansListCalls += 1
+        return [{
+          roomId: 1000 + fansListCalls,
+          name: `room-${fansListCalls}`,
+          level: 10 + fansListCalls,
+        }]
+      },
+      getGiftStatus: async () => {
+        giftCalls += 1
+        return { count: giftCalls * 5, expireTime: 1000 + giftCalls }
+      },
+    },
+    '../core/double-card': {
+      checkDoubleCard: async () => {
+        doubleCardCalls += 1
+        return { active: true, expireTime: `exp-${doubleCardCalls}` }
+      },
+    },
+  })
+
+  const cache = new DockerRuntimeCache()
+  // Seed initial cached snapshot
+  const initial = await cache.getFansStatus('main-cookie', () => {})
+  assert.equal(initial.fans[0].roomId, 1001)
+  assert.equal(fansListCalls, 1)
+  assert.equal(giftCalls, 1)
+  assert.equal(doubleCardCalls, 1)
+
+  // Forced WebUI two-step refresh: base?force=1 followed by details (forceRefresh=false)
+  const base = await cache.getFansStatusBase('main-cookie', true)
+  const details = await cache.getFansStatus('main-cookie', () => {}, false)
+
+  assert.equal(base.complete, false)
+  assert.equal(base.fans[0].roomId, 1002)
+  assert.equal(details.complete, true)
+  assert.equal(details.fans[0].roomId, 1002)
+  assert.equal(details.fans[0].doubleActive, true)
+  assert.equal(details.gift.count, 10)
+  // getFansList called only once for the forced two-step refresh (2 total including initial seed)
+  assert.equal(fansListCalls, 2)
+  assert.equal(giftCalls, 2)
+  assert.equal(doubleCardCalls, 2)
+})
+
+test('WebUI loadFansStatus forced refresh sends force=1 only on base and omits force on details follow-up', async () => {
+  const requestedUrls = []
+  const createRef = value => ({ value })
+  const resourceFans = loadTypeScriptModule('src/docker/webui/resource-fans.ts', {
+    'vue': { ref: createRef },
+    './resource-config': {
+      getRawConfig: () => ({ loginCookies: { main: 'cookie-val' } }),
+      hasCookieSourceConfigured: () => true,
+      setRawConfig: () => {},
+    },
+    './request': {
+      requestJson: async (url) => {
+        requestedUrls.push(url)
+        if (url.startsWith('/api/fans/status/base')) {
+          return {
+            complete: false,
+            statusPhase: 'base',
+            fans: [{ roomId: 1001, name: '主播A', level: 12 }],
+          }
+        }
+        return {
+          complete: true,
+          statusPhase: 'details',
+          fans: [{ roomId: 1001, name: '主播A', level: 12, doubleActive: true }],
+          gift: { count: 3, rows: [] },
+        }
+      },
+    },
+    './task-shared': {
+      getErrorMessage: error => String(error),
+      isHttpUnauthorized: () => false,
+    },
+    './toast': { showToast: () => {} },
+  })
+
+  const ok = await resourceFans.loadFansStatus(false, true)
+  assert.equal(ok, true)
+  assert.deepEqual(requestedUrls, [
+    '/api/fans/status/base?force=1',
+    '/api/fans/status/details',
+  ])
+  assert.equal(resourceFans.fansStatusDetailsLoaded.value, true)
+  assert.equal(resourceFans.fansStatus.value[0].doubleActive, true)
+})

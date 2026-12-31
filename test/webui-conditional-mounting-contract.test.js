@@ -116,6 +116,7 @@ test('useLogsPage loads logs immediately on mount when authenticated on logs tab
         onBeforeUnmount: fn => unmountedHooks.push(fn),
         onMounted: fn => mountedHooks.push(fn),
         ref: createRef,
+        shallowRef: createRef,
         watch: (source, callback, options) => {
           watcherRegistrations.push({ source, callback, options })
           if (options?.immediate && Array.isArray(source)) {

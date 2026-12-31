@@ -53,7 +53,9 @@ export function createOverviewTaskCard(options: ScheduledTaskCardOptions): TaskS
 
 export async function refreshTaskSurface(activeTab: WebUiPageTab, result: SaveTaskConfigResult | null = null): Promise<void> {
   applyManagedFansResponse(result, { updateFans: isFansBackedTab(activeTab) })
-  await refreshOverviewSurface(activeTab, false)
+  await refreshOverviewSurface(activeTab, false, false, {
+    skipConfigReload: Boolean(result?.config),
+  })
 }
 
 export async function saveEnabledTask(options: SaveEnabledTaskOptions): Promise<void> {

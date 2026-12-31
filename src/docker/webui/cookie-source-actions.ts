@@ -23,8 +23,10 @@ interface PassportQrLoginResponse {
 let cookieDiagnosticsPending: Promise<CookieDiagnostics> | null = null
 let passportQrPollPending: Promise<PassportQrLoginPublicStatus | undefined | null> | null = null
 
-async function refreshOverviewAfterCookieChange(options: { showSuccessToast?: boolean } = {}): Promise<void> {
-  await refreshOverviewSurface('overview', false)
+async function refreshOverviewAfterCookieChange(options: { showSuccessToast?: boolean, skipConfigReload?: boolean } = {}): Promise<void> {
+  await refreshOverviewSurface('overview', false, false, {
+    skipConfigReload: options.skipConfigReload,
+  })
   if (options.showSuccessToast) {
     showToast('状态已刷新', true)
   }
@@ -39,7 +41,7 @@ async function applyPassportQrLoginStatus(status: PassportQrLoginPublicStatus | 
   await loadConfig()
   applyRawConfig(rawConfig.value)
   clearCookieBackedData()
-  await refreshOverviewAfterCookieChange()
+  await refreshOverviewAfterCookieChange({ skipConfigReload: true })
 }
 
 async function requestPassportQrLoginStatus(pathname: string): Promise<PassportQrLoginPublicStatus | null | undefined> {
@@ -128,7 +130,7 @@ export async function saveCookie(): Promise<void> {
     }
     clearCookieBackedData()
     showToast('手填 Cookie 已保存', true)
-    await refreshOverviewAfterCookieChange()
+    await refreshOverviewAfterCookieChange({ skipConfigReload: Boolean(result?.config) })
   } catch (error) {
     if (isHttpUnauthorized(error)) {
       return

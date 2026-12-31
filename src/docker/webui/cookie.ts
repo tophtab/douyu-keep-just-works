@@ -24,6 +24,15 @@ function isDocumentHidden(): boolean {
   return typeof document !== 'undefined' && document.hidden
 }
 
+function getNormalizedCookieKey(config: { loginCookies?: { passport?: string, main?: string, yuba?: string } }): string {
+  const loginCookies = config.loginCookies
+  return JSON.stringify([
+    String(loginCookies?.passport || '').trim(),
+    String(loginCookies?.main || '').trim(),
+    String(loginCookies?.yuba || '').trim(),
+  ])
+}
+
 export function useCookieLoginPage() {
   let passportQrPollingTimer: ReturnType<typeof window.setTimeout> | null = null
   let passportQrPollingActive = false
@@ -94,13 +103,25 @@ export function useCookieLoginPage() {
     stopPassportQrPolling()
   }
 
+  let lastDiagnosticsCookieKey: string | null = null
+
   watch(rawConfig, (config) => {
     applyRawConfig(config)
     if (!config) {
+      lastDiagnosticsCookieKey = null
       clearCookieDiagnostics()
       return
     }
-    void refreshCookieDiagnostics()
+    const nextCookieKey = getNormalizedCookieKey(config)
+    if (nextCookieKey === lastDiagnosticsCookieKey) {
+      return
+    }
+    lastDiagnosticsCookieKey = nextCookieKey
+    void refreshCookieDiagnostics().then((result) => {
+      if (!result && lastDiagnosticsCookieKey === nextCookieKey) {
+        lastDiagnosticsCookieKey = null
+      }
+    })
   }, { immediate: true })
   watch(shouldPollPassportQrLogin, () => {
     ensurePassportQrPolling()

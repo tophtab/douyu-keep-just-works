@@ -10,7 +10,6 @@
   --text:#182338;
   --muted:#5f6f86;
   --accent:#d86a18;
-  --accent-2:#f19a2a;
   --accent-soft:rgba(216,106,24,.12);
   --accent-gradient:linear-gradient(135deg,#d86a18 0%,#f19a2a 100%);
   --on-accent:#ffffff;
@@ -95,7 +94,6 @@ body[data-theme="dark"]{
   --text:#edf7ff;
   --muted:#c7a38d;
   --accent:#FF874D;
-  --accent-2:#c75b1e;
   --accent-soft:rgba(255,135,77,.18);
   --accent-gradient:linear-gradient(135deg,#FF874D 0%,#c75b1e 100%);
   --success:#27b27f;

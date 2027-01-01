@@ -297,10 +297,10 @@ export async function getDid(roomId: string, cookie: string): Promise<string> {
     headers: makeHeaders(cookie),
   }))
   const did1: string | undefined = res.data.match(/owner_uid =(.*?);/)?.[1]?.trim()
-  const did2: string | undefined = res.data.match(/owner_uid:(.*?),/)?.[1]?.trim()
   if (did1 !== undefined) {
     return did1
   }
+  const did2: string | undefined = res.data.match(/owner_uid:(.*?),/)?.[1]?.trim()
   if (did2 !== undefined) {
     return did2
   }

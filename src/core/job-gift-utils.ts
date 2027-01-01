@@ -1,6 +1,9 @@
 import { getBackpackStatus, getDid, getGiftNumber, parseDyAndSidFromCookie, sendGift, sleep } from './api'
+import { mapWithConcurrency } from './async'
 import { errorMessage } from './errors'
 import type { BackpackStatus, GiftSendJobs, Logger, SendGiftRequestArgs } from './types'
+
+const ROOM_DID_PREFETCH_CONCURRENCY = 4
 
 export type RoomDidResolver = (roomId: number) => Promise<string>
 
@@ -117,11 +120,31 @@ export async function sendGifts(options: {
   let beforeSendInvoked = false
   const resolveDid = providedResolveDid || createRoomDidResolver(cookie)
   const sendJobs = Object.values(jobs).filter(item => item.count !== 0)
+  const uniqueRoomIds = [...new Set(sendJobs.map(item => item.roomId))]
+  const prefetchedDidByRoom = new Map<number, { ok: true; did: string } | { ok: false; error: unknown }>()
+  if (uniqueRoomIds.length > 1) {
+    await mapWithConcurrency(uniqueRoomIds, ROOM_DID_PREFETCH_CONCURRENCY, async (roomId) => {
+      try {
+        prefetchedDidByRoom.set(roomId, { ok: true, did: await resolveDid(roomId) })
+      } catch (error) {
+        prefetchedDidByRoom.set(roomId, { ok: false, error })
+      }
+    })
+  }
   for (const [index, item] of sendJobs.entries()) {
     try {
       item.count += failedNumber
       log(`即将赠送${item.roomId}房间${item.count}个${giftLabel}`)
-      const did = await resolveDid(item.roomId)
+      const prefetched = prefetchedDidByRoom.get(item.roomId)
+      let did: string
+      if (prefetched) {
+        if (!prefetched.ok) {
+          throw prefetched.error
+        }
+        did = prefetched.did
+      } else {
+        did = await resolveDid(item.roomId)
+      }
       args.did = did
       if (!beforeSendInvoked) {
         beforeSendInvoked = true

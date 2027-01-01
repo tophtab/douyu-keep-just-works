@@ -8,7 +8,6 @@ const { loadTypeScriptModule } = require('./helpers/typescript-module-loader')
 const {
   createDefaultDoubleCardConfig,
   createDefaultExpiringGiftConfig,
-  createDefaultKeepaliveConfig,
   normalizeDockerConfig,
   reconcileDockerConfig,
 } = loadTypeScriptModule('src/core/config-normalization.ts')
@@ -49,7 +48,7 @@ test('Fan-backed task defaults separate allocation intent from runtime send jobs
     createFan(200, 'second-room'),
   ]
 
-  assert.deepEqual(JSON.parse(JSON.stringify(createDefaultKeepaliveConfig(fans))), {
+  assert.deepEqual(JSON.parse(JSON.stringify(reconcileDockerConfig(createDefaultRawDockerConfig(), fans).keepalive)), {
     enabled: true,
     cron: DEFAULT_KEEPALIVE_CRON,
     allocationMode: 'fixed',

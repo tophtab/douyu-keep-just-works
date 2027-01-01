@@ -234,20 +234,12 @@ function normalizePushReportConfig(rawConfig: unknown): DockerConfig['pushReport
   }
 }
 
-export function createDefaultCollectGiftConfig(): CollectGiftConfig {
-  return { enabled: true, cron: DEFAULT_COLLECT_GIFT_CRON }
-}
-
 function normalizeCollectGiftConfig(rawConfig: unknown): CollectGiftConfig {
   const config = asRecord(rawConfig)
   return {
     enabled: normalizeEnabled(config, true),
     cron: readTrimmedString(config?.cron) || DEFAULT_COLLECT_GIFT_CRON,
   }
-}
-
-export function createDefaultYubaCheckInConfig(): YubaCheckInConfig {
-  return { enabled: false, cron: DEFAULT_YUBA_CHECK_IN_CRON, mode: DEFAULT_YUBA_CHECK_IN_MODE }
 }
 
 function normalizeYubaCheckInConfig(rawConfig: unknown): YubaCheckInConfig {
@@ -276,19 +268,6 @@ function normalizeThresholdHours(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
     ? value
     : DEFAULT_EXPIRING_GIFT_THRESHOLD_HOURS
-}
-
-export function createDefaultKeepaliveConfig(fans: Fans[]): JobConfig {
-  return reconcileFanBackedTaskConfig({
-    enabled: true,
-    cron: DEFAULT_KEEPALIVE_CRON,
-    allocationMode: DEFAULT_KEEPALIVE_ALLOCATION_MODE,
-    roomAllocations: {},
-  }, fans, KEEPALIVE_TASK_DEFAULTS)
-}
-
-export function reconcileKeepaliveConfig(config: JobConfig | undefined, fans: Fans[]): JobConfig | undefined {
-  return config ? reconcileFanBackedTaskConfig(config, fans, KEEPALIVE_TASK_DEFAULTS) : undefined
 }
 
 export function createDefaultDoubleCardConfig(fans: Fans[]): DoubleCardConfig {

@@ -21,10 +21,6 @@ export function allocationModeToModel(mode: unknown, defaultMode: AllocationMode
   return normalized === 'weighted' ? 1 : 2
 }
 
-export function modelToAllocationMode(model: AllocationTaskModel): AllocationMode {
-  return model === 1 ? 'weighted' : 'fixed'
-}
-
 export function doubleAllocationModeToModel(mode: unknown, defaultMode: DoubleCardAllocationMode): DoubleCardAllocationTaskModel {
   const normalized = mode === 'weighted' || mode === 'fixed' || mode === 'weighted_multiplier' ? mode : defaultMode
   if (normalized === 'fixed') {

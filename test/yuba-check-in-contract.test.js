@@ -2,30 +2,6 @@ const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { loadTypeScriptModule } = require('./helpers/typescript-module-loader')
 
-test('legacy Yuba group sign keeps code-based success without dy-token data requirements', async () => {
-  const requests = []
-  const axiosMock = {
-    post: async (url, body, options) => {
-      requests.push({ url, body, options })
-      return {
-        data: {
-          status_code: 200,
-          msg: '',
-        },
-      }
-    },
-  }
-  const { signYubaGroup } = loadTypeScriptModule('src/core/yuba-check-in.ts', { axios: axiosMock })
-
-  const result = await signYubaGroup(42, 12, 'acf_yb_t=csrf-token; other=kept')
-
-  assert.equal(result, 'signed')
-  assert.equal(requests[0].url, 'https://yuba.douyu.com/ybapi/topic/sign')
-  assert.match(requests[0].body, /name="group_id"\r\n\r\n42\r\n/)
-  assert.match(requests[0].body, /name="cur_exp"\r\n\r\n12\r\n/)
-  assert.equal(requests[0].options.headers['X-CSRF-TOKEN'], 'csrf-token')
-})
-
 test('dy-token Yuba sign accepts object data success while preserving generated dy-token headers', async () => {
   const requests = []
   const axiosMock = {

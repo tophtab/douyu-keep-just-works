@@ -71,7 +71,7 @@ test('every outbound axios call in src/core/ passes an explicit positive timeout
     visit(sourceFile)
   }
 
-  assert.ok(totalAxiosCalls >= 24, `expected at least 24 outbound axios calls in src/core/, found ${totalAxiosCalls}`)
+  assert.ok(totalAxiosCalls >= 23, `expected at least 23 outbound axios calls in src/core/, found ${totalAxiosCalls}`)
   assert.deepEqual(untimedCalls, [], `found untimed axios calls in src/core/: ${untimedCalls.join(', ')}`)
 })
 

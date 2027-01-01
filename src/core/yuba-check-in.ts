@@ -3,12 +3,9 @@ import { sleep, withHttpTimeout } from './api'
 import {
   YUBA_HOST,
   YUBA_MAPI_HOST,
-  createMultipartFormBody,
   errorMessage,
-  getYubaCsrfToken,
   getYubaErrorMessage,
   makeYubaDyTokenHeaders,
-  makeYubaHeaders,
   makeYubaMobileTokenHeaders,
   parseYubaBody,
   readNumber,
@@ -21,9 +18,7 @@ const YUBA_SIGN_INTERVAL_MIN_MS = 5000
 const YUBA_SIGN_INTERVAL_MAX_MS = 8000
 const YUBA_SUPPLEMENTARY_MAX_ATTEMPTS = 10
 
-type YubaSignSuccessMode = 'legacy' | 'dyToken'
-
-function resolveYubaSignResult(body: YubaBody, groupId: number, successMode: YubaSignSuccessMode): 'signed' | 'already_signed' {
+function resolveYubaSignResult(body: YubaBody, groupId: number): 'signed' | 'already_signed' {
   const statusCode = readNumber(body.status_code)
   const errorCode = readNumber(body.error)
   const message = getYubaErrorMessage(body, '')
@@ -40,33 +35,11 @@ function resolveYubaSignResult(body: YubaBody, groupId: number, successMode: Yub
     return 'signed'
   }
 
-  if (successMode === 'dyToken') {
-    if ((statusCode === 200 || errorCode === 200 || message === '') && typeof body.data === 'object' && body.data !== null) {
-      return 'signed'
-    }
-  } else if (statusCode === 200 || errorCode === 200) {
+  if ((statusCode === 200 || errorCode === 200 || message === '') && typeof body.data === 'object' && body.data !== null) {
     return 'signed'
   }
 
   throw new Error(getYubaErrorMessage(body, `鱼吧${groupId}签到失败`))
-}
-
-export async function signYubaGroup(groupId: number, curExp: number, cookie: string): Promise<'signed' | 'already_signed'> {
-  const csrfToken = getYubaCsrfToken(cookie)
-  const formData = createMultipartFormBody({
-    group_id: String(groupId),
-    cur_exp: String(Math.max(0, curExp)),
-  })
-
-  const { data } = await axios.post(`${YUBA_HOST}/ybapi/topic/sign`, formData.body, withHttpTimeout({
-    headers: makeYubaHeaders(cookie, `${YUBA_HOST}/discussion/${groupId}/posts`, {
-      'Content-Type': formData.contentType,
-      'X-CSRF-TOKEN': csrfToken,
-    }),
-  }))
-
-  const body = parseYubaBody(data, '鱼吧签到失败，返回数据格式异常')
-  return resolveYubaSignResult(body, groupId, 'legacy')
 }
 
 async function signYubaGroupWithDyToken(groupId: number, yubaCookie: string, mainCookie: string): Promise<'signed' | 'already_signed'> {
@@ -75,7 +48,7 @@ async function signYubaGroupWithDyToken(groupId: number, yubaCookie: string, mai
   }))
 
   const body = parseYubaBody(data, '鱼吧签到失败，返回数据格式异常')
-  return resolveYubaSignResult(body, groupId, 'dyToken')
+  return resolveYubaSignResult(body, groupId)
 }
 
 async function fastSignYuba(yubaCookie: string, mainCookie: string): Promise<{ signed: boolean; message: string }> {
@@ -155,10 +128,6 @@ function getYubaSignIntervalMs(): number {
   const min = Math.max(0, YUBA_SIGN_INTERVAL_MIN_MS)
   const max = Math.max(min, YUBA_SIGN_INTERVAL_MAX_MS)
   return Math.floor(Math.random() * (max - min + 1)) + min
-}
-
-export async function executeFollowedYubaCheckIn(cookie: string, log: (message: string) => void): Promise<YubaCheckInResult> {
-  return await executeFollowedYubaCheckInWithDyToken(cookie, cookie, log)
 }
 
 export async function executeFollowedYubaCheckInWithDyToken(yubaCookie: string, mainCookie: string, log: (message: string) => void): Promise<YubaCheckInResult> {

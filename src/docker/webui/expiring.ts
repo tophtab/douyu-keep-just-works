@@ -9,7 +9,7 @@ import { createFansBackedTaskPageState } from './fans-backed-task-page'
 import { fansStatusDetailsLoading as sharedFansStatusDetailsLoading, fansStatusLoaded as sharedFansStatusLoaded, giftStatus as sharedGiftStatus } from './resource-fans'
 import { createOverviewTaskCard, disableEnabledTask, refreshTaskSurface, saveEnabledTask, toggleEnabledTask, triggerFansBackedTask } from './task-page-actions'
 import { createDisabledAllocationTaskConfig, createFanListEmptyText, createTaskConfigAccessor, getAllocationValueLabel, hasCookieSourceConfigured, hasFanTaskTableRows, isScheduledTaskReady, isTaskEnabled } from './task-shared'
-import type { CookieSourceConfig, TaskRunStatus } from './task-shared'
+import type { CookieSourceConfig, SaveTaskConfigResult, TaskRunStatus } from './task-shared'
 
 interface ExpiringOverview {
   expiringGiftConfigured?: boolean
@@ -100,8 +100,8 @@ function buildExpiringPayload(): ExpiringGiftConfig {
   }
 }
 
-async function refreshExpiringSurfaces(): Promise<void> {
-  await refreshTaskSurface('expiring-gift')
+async function refreshExpiringSurfaces(result: SaveTaskConfigResult | null = null): Promise<void> {
+  await refreshTaskSurface('expiring-gift', result)
 }
 
 async function saveExpiringGiftConfig(options?: { revertCheckboxOnError?: boolean }): Promise<void> {

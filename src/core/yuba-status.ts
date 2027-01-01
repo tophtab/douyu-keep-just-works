@@ -17,6 +17,7 @@ import type { YubaFollowedGroup, YubaGroupHead, YubaGroupStatus } from './types'
 import type { YubaBody } from './yuba-common'
 
 const FOLLOWED_GROUP_PAGE_LIMIT = 50
+const MAX_YUBA_FOLLOW_PAGES = 20
 const FOLLOWED_YUBA_PAGE_CONCURRENCY = 5
 
 const YUBA_GROUP_HEAD_STATUS_FIELDS: Array<{ label: string; names: string[] }> = [
@@ -40,7 +41,7 @@ export async function getFollowedYubaGroups(cookie: string): Promise<YubaFollowe
   const seen = new Set<number>()
   let offset = 0
 
-  while (true) {
+  for (let page = 0; page < MAX_YUBA_FOLLOW_PAGES; page += 1) {
     const { data } = await axios.get(`${YUBA_HOST}/wgapi/yubanc/api/user/getUserFollowGroupList`, withHttpTimeout({
       headers: makeYubaHeaders(cookie, `${YUBA_HOST}/mygroups`),
       params: {
@@ -60,6 +61,7 @@ export async function getFollowedYubaGroups(cookie: string): Promise<YubaFollowe
       : {}
     const list = Array.isArray(payload.list) ? payload.list : []
 
+    let added = 0
     for (const item of list) {
       const groupId = readNumber(item?.id)
       if (!groupId || seen.has(groupId)) {
@@ -72,10 +74,11 @@ export async function getFollowedYubaGroups(cookie: string): Promise<YubaFollowe
         name: readString(item?.name, String(groupId)),
         unreadFeedNum: readNumber(item?.unread_feed_num ?? item?.unreadFeedNum),
       })
+      added += 1
     }
 
     const nextOffset = readNumber(payload.next_offset ?? payload.nextOffset)
-    if (nextOffset <= 0 || list.length === 0) {
+    if (list.length === 0 || added === 0 || nextOffset <= offset) {
       break
     }
     offset = nextOffset
@@ -120,7 +123,8 @@ function appendYubaDyTokenGroups(
   seen: Set<number>,
   groups: YubaFollowedGroup[],
   requireStatusFields?: boolean,
-): void {
+): number {
+  let added = 0
   for (const item of list) {
     if (typeof item !== 'object' || item === null) {
       continue
@@ -142,7 +146,9 @@ function appendYubaDyTokenGroups(
       name: readString(itemPayload.group_name ?? itemPayload.name, String(groupId)),
       unreadFeedNum: readNumber(itemPayload.unread ?? itemPayload.unread_feed_num ?? itemPayload.unreadFeedNum),
     })
+    added += 1
   }
+  return added
 }
 
 export async function getFollowedYubaGroupsWithDyToken(yubaCookie: string, mainCookie: string, options: {
@@ -153,18 +159,19 @@ export async function getFollowedYubaGroupsWithDyToken(yubaCookie: string, mainC
   const headers = makeYubaDyTokenHeaders(yubaCookie, mainCookie, `${YUBA_HOST}/mygroups`)
 
   const firstPage = await fetchYubaDyTokenFollowPage(headers, 1, 1)
-  appendYubaDyTokenGroups(firstPage.list, seen, groups, options.requireStatusFields)
-  if (firstPage.list.length === 0 || firstPage.totalPages <= 1) {
+  const addedFirst = appendYubaDyTokenGroups(firstPage.list, seen, groups, options.requireStatusFields)
+  const targetPages = Math.min(firstPage.totalPages, MAX_YUBA_FOLLOW_PAGES)
+  if (firstPage.list.length === 0 || addedFirst === 0 || targetPages <= 1) {
     return groups
   }
 
-  const remainingPages = Array.from({ length: firstPage.totalPages - 1 }, (_, index) => index + 2)
+  const remainingPages = Array.from({ length: targetPages - 1 }, (_, index) => index + 2)
   const results = await mapWithConcurrency(
     remainingPages,
     FOLLOWED_YUBA_PAGE_CONCURRENCY,
     async (page): Promise<{ ok: true; data: YubaDyTokenFollowPage } | { ok: false; error: unknown }> => {
       try {
-        return { ok: true, data: await fetchYubaDyTokenFollowPage(headers, page, firstPage.totalPages) }
+        return { ok: true, data: await fetchYubaDyTokenFollowPage(headers, page, targetPages) }
       } catch (error) {
         return { ok: false, error }
       }
@@ -175,8 +182,8 @@ export async function getFollowedYubaGroupsWithDyToken(yubaCookie: string, mainC
     if (!result.ok) {
       throw result.error
     }
-    appendYubaDyTokenGroups(result.data.list, seen, groups, options.requireStatusFields)
-    if (result.data.list.length === 0) {
+    const added = appendYubaDyTokenGroups(result.data.list, seen, groups, options.requireStatusFields)
+    if (result.data.list.length === 0 || added === 0) {
       break
     }
   }
@@ -264,12 +271,13 @@ export async function getFollowedYubaStatuses(cookie: string): Promise<YubaGroup
 }
 
 export async function getFollowedYubaStatusesWithDyToken(yubaCookie: string, mainCookie: string): Promise<YubaGroupStatus[]> {
+  const hasYubaCookie = yubaCookie.trim().length > 0
   let groups: YubaFollowedGroup[]
   try {
     groups = await getFollowedYubaGroupsWithDyToken(yubaCookie, mainCookie, { requireStatusFields: true })
   } catch (dyTokenError) {
     const message = errorMessage(dyTokenError)
-    if (message.includes('Cookie中没有找到') && message.includes('dy-token')) {
+    if (!hasYubaCookie || (message.includes('Cookie中没有找到') && message.includes('dy-token'))) {
       throw dyTokenError
     }
 
@@ -280,13 +288,21 @@ export async function getFollowedYubaStatusesWithDyToken(yubaCookie: string, mai
     }
   }
 
+  let fallbackFailed = false
   return await getYubaStatusesForGroups(groups, async (groupId) => {
     try {
       return await getYubaGroupHeadWithDyToken(groupId, yubaCookie, mainCookie)
     } catch (dyTokenError) {
+      if (!hasYubaCookie) {
+        throw dyTokenError
+      }
+      if (fallbackFailed) {
+        throw new Error(`${errorMessage(dyTokenError)}；已跳过鱼吧 Cookie 兜底（同批次兜底已失败）`)
+      }
       try {
         return await getYubaGroupHead(groupId, yubaCookie)
       } catch (fallbackError) {
+        fallbackFailed = true
         throw new Error(`${errorMessage(dyTokenError)}；鱼吧 Cookie 兜底也失败: ${errorMessage(fallbackError)}`)
       }
     }

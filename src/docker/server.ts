@@ -1,6 +1,7 @@
 import process from 'node:process'
 import express from 'express'
 import { createAuthHandlers } from './server-auth'
+import { createCompressionMiddleware } from './server-compression'
 import { registerConfigRoutes } from './server-config-routes'
 import { registerCookieSourceRoutes } from './server-cookie-source-routes'
 import { registerFansRoutes } from './server-fans-routes'
@@ -87,6 +88,7 @@ export function createServer(ctx: AppContext, options: ServerOptions = {}): expr
   const auth = createAuthHandlers(ctx, { cookieSecure })
 
   app.use(express.json())
+  app.use(createCompressionMiddleware())
 
   registerWebUiRoutes(app, ctx, auth.isAuthenticated)
   auth.registerAuthRoutes(app)

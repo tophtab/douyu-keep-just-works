@@ -8,7 +8,7 @@ import { createFansBackedTaskPageState } from './fans-backed-task-page'
 import { createOverviewTaskCard, disableEnabledTask, refreshTaskSurface, saveEnabledTask, toggleEnabledTask, triggerFansBackedTask } from './task-page-actions'
 import { createDisabledAllocationTaskConfig, createFanListEmptyText, createTaskConfigAccessor, hasFanTaskTableRows, isScheduledTaskReady, isTaskEnabled } from './task-shared'
 import { showToast } from './toast'
-import type { CookieSourceConfig, TaskRunStatus } from './task-shared'
+import type { CookieSourceConfig, SaveTaskConfigResult, TaskRunStatus } from './task-shared'
 
 interface DoubleOverview {
   doubleCardConfigured?: boolean
@@ -116,8 +116,8 @@ function formatDoubleRoomCount(currentOverview: DoubleOverview | null, rows: Dou
   return `${selectedRooms}/${rows.length}`
 }
 
-async function refreshDoubleSurfaces(): Promise<void> {
-  await refreshTaskSurface('double-card')
+async function refreshDoubleSurfaces(result: SaveTaskConfigResult | null = null): Promise<void> {
+  await refreshTaskSurface('double-card', result)
 }
 
 async function saveDoubleConfig(options?: { revertCheckboxOnError?: boolean }): Promise<void> {

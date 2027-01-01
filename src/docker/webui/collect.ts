@@ -6,6 +6,7 @@ import { rawConfig } from './resource-config'
 import { overview } from './resource-state'
 import { createOverviewTaskCard, disableEnabledTask, refreshTaskSurface, saveEnabledTask, toggleEnabledTask, triggerFansBackedTask } from './task-page-actions'
 import { isScheduledTaskReady, isTaskEnabled } from './task-shared'
+import type { SaveTaskConfigResult } from './task-shared'
 
 interface RawCollectConfig {
   collectGift?: CollectGiftConfig
@@ -26,8 +27,8 @@ function applyRawConfig(config: RawCollectConfig | null): void {
   void ensureCronPreview()
 }
 
-async function refreshCollectSurfaces(): Promise<void> {
-  await refreshTaskSurface('collect')
+async function refreshCollectSurfaces(result: SaveTaskConfigResult | null = null): Promise<void> {
+  await refreshTaskSurface('collect', result)
 }
 
 async function saveCollectConfig(options?: { revertCheckboxOnError?: boolean }): Promise<void> {

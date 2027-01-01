@@ -532,3 +532,190 @@ test('useCookieLoginPage skips POST /api/cookie-source/check when non-cookie set
   flushWatchers()
   assert.equal(diagnosticsCalls, 2, 'changing cookie values triggers cookie diagnostics once')
 })
+
+test('collect, keepalive, double, and expiring task pages forward save/disable results to skip redundant GET /api/config and fall back when config is missing', async () => {
+  const savedConfig = {
+    loginCookies: { main: 'm1' },
+    collectGift: { enabled: true, cron: '0 8 * * *' },
+    keepalive: { enabled: true, cron: '0 9 * * *', allocationMode: 'weighted', roomAllocations: {} },
+    doubleCard: {
+      enabled: true,
+      cron: '0 10 * * *',
+      giftScope: 'all',
+      participatingRoomIds: [],
+      allocationMode: 'weighted',
+      roomAllocations: {},
+    },
+    expiringGift: {
+      enabled: true,
+      cron: '0 11 * * *',
+      thresholdHours: 24,
+      allocationMode: 'weighted',
+      roomAllocations: {},
+    },
+  }
+  const savedFans = [{ roomId: 1001, name: 'TestRoom', level: 10 }]
+
+  const taskPages = [
+    {
+      modulePath: 'src/docker/webui/collect.ts',
+      exportName: 'useCollectTaskPage',
+      enabledKey: 'collectEnabled',
+      saveKey: 'saveCollectConfig',
+      toggleKey: 'handleCollectToggle',
+      expectedUpdateFans: false,
+    },
+    {
+      modulePath: 'src/docker/webui/keepalive.ts',
+      exportName: 'useKeepaliveTaskPage',
+      enabledKey: 'keepaliveEnabled',
+      saveKey: 'saveKeepaliveConfig',
+      toggleKey: 'handleKeepaliveToggle',
+      expectedUpdateFans: true,
+    },
+    {
+      modulePath: 'src/docker/webui/double.ts',
+      exportName: 'useDoubleTaskPage',
+      enabledKey: 'doubleEnabled',
+      saveKey: 'saveDoubleConfig',
+      toggleKey: 'handleDoubleToggle',
+      expectedUpdateFans: true,
+    },
+    {
+      modulePath: 'src/docker/webui/expiring.ts',
+      exportName: 'useExpiringGiftTaskPage',
+      enabledKey: 'expiringEnabled',
+      saveKey: 'saveExpiringGiftConfig',
+      toggleKey: 'handleExpiringToggle',
+      expectedUpdateFans: true,
+    },
+  ]
+
+  for (const spec of taskPages) {
+    let nextSaveResult = { config: savedConfig, fans: savedFans }
+    let loadConfigCalls = 0
+    let overviewDeferred = createDeferred()
+    const applyManagedFansCalls = []
+    const rawConfig = createRef(savedConfig)
+
+    const pageModule = loadTypeScriptModule(spec.modulePath, {
+      'vue': {
+        computed: getter => ({ get value() {
+          return getter()
+        } }),
+        ref: createRef,
+        shallowRef: createRef,
+        watch: (_source, cb, opts) => {
+          if (opts?.immediate) {
+            cb()
+          }
+        },
+      },
+      './composables/use-cron-preview': {
+        useCronPreview: () => ({
+          cronPreview: createRef(null),
+          cronPreviewText: createRef(''),
+          ensureCronPreview: async () => {},
+          loadCronPreview: async () => {},
+        }),
+      },
+      './resource-config': {
+        getRawConfig: () => rawConfig.value,
+        hasCookieSourceConfigured: () => true,
+        loadConfig: async () => {
+          loadConfigCalls += 1
+        },
+        rawConfig,
+        saveConfigPatch: async () => nextSaveResult,
+        setRawConfig: (config) => {
+          rawConfig.value = config
+        },
+      },
+      './resource-fans': {
+        applyManagedFansResponse: (result, options) => {
+          applyManagedFansCalls.push({ result, options })
+        },
+        clearFansCookieBackedData: () => {},
+        fansListError: createRef(''),
+        fansListLoaded: createRef(true),
+        fansStatus: createRef([]),
+        fansStatusDetailsLoading: createRef(false),
+        fansStatusError: createRef(''),
+        fansStatusLoaded: createRef(true),
+        fansStatusLoading: createRef(false),
+        getManagedConfig: () => savedConfig,
+        getManagedFans: () => [],
+        giftStatus: createRef(null),
+        loadFansList: async () => true,
+        loadFansStatus: async () => true,
+        managed: createRef(null),
+        managedLoading: createRef(false),
+      },
+      './resource-yuba': {
+        clearYubaCookieBackedData: () => {},
+        loadYubaStatus: async () => true,
+        yubaStatusError: createRef(''),
+        yubaStatusLoaded: createRef(false),
+        yubaStatusLoading: createRef(false),
+      },
+      './request': {
+        requestJson: async (url) => {
+          if (url === '/api/overview') {
+            overviewDeferred.resolve()
+            return { ready: true }
+          }
+          return {}
+        },
+      },
+      './toast': { showToast: () => {} },
+    })
+
+    const page = pageModule[spec.exportName]()
+
+    // 1. Save with { config, fans } forwards result and skips redundant GET /api/config
+    nextSaveResult = { config: savedConfig, fans: savedFans }
+    loadConfigCalls = 0
+    applyManagedFansCalls.length = 0
+    overviewDeferred = createDeferred()
+    await page[spec.saveKey]()
+    await overviewDeferred.promise
+    assert.equal(loadConfigCalls, 0, `${spec.modulePath} save must skip GET /api/config when result.config is present`)
+    assert.deepEqual(applyManagedFansCalls, [
+      { result: nextSaveResult, options: { updateFans: spec.expectedUpdateFans } },
+    ], `${spec.modulePath} save must forward { config, fans } to applyManagedFansResponse`)
+
+    // 2. Disable with { config, fans } forwards result and skips redundant GET /api/config
+    nextSaveResult = { config: savedConfig, fans: savedFans }
+    loadConfigCalls = 0
+    applyManagedFansCalls.length = 0
+    overviewDeferred = createDeferred()
+    page[spec.enabledKey].value = false
+    page[spec.toggleKey]()
+    await overviewDeferred.promise
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(loadConfigCalls, 0, `${spec.modulePath} disable must skip GET /api/config when result.config is present`)
+    assert.deepEqual(applyManagedFansCalls, [
+      { result: nextSaveResult, options: { updateFans: spec.expectedUpdateFans } },
+    ], `${spec.modulePath} disable must forward { config, fans } to applyManagedFansResponse`)
+
+    // 3. Fallback when save response lacks config: triggers GET /api/config reload
+    nextSaveResult = {}
+    loadConfigCalls = 0
+    applyManagedFansCalls.length = 0
+    overviewDeferred = createDeferred()
+    await page[spec.saveKey]()
+    await overviewDeferred.promise
+    assert.equal(loadConfigCalls, 1, `${spec.modulePath} save must fall back to GET /api/config when result.config is missing`)
+
+    // 4. Fallback when disable response is null: triggers GET /api/config reload
+    nextSaveResult = null
+    loadConfigCalls = 0
+    applyManagedFansCalls.length = 0
+    overviewDeferred = createDeferred()
+    page[spec.enabledKey].value = false
+    page[spec.toggleKey]()
+    await overviewDeferred.promise
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(loadConfigCalls, 1, `${spec.modulePath} disable must fall back to GET /api/config when result is null`)
+  }
+})

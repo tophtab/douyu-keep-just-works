@@ -7,7 +7,7 @@ import { useCronPreview } from './composables/use-cron-preview'
 import { createFansBackedTaskPageState } from './fans-backed-task-page'
 import { createOverviewTaskCard, disableEnabledTask, refreshTaskSurface, saveEnabledTask, toggleEnabledTask, triggerFansBackedTask } from './task-page-actions'
 import { createDisabledAllocationTaskConfig, createFanListEmptyText, createTaskConfigAccessor, getAllocationValueLabel, hasFanTaskTableRows, isScheduledTaskReady, isTaskEnabled } from './task-shared'
-import type { CookieSourceConfig, TaskRunStatus } from './task-shared'
+import type { CookieSourceConfig, SaveTaskConfigResult, TaskRunStatus } from './task-shared'
 
 interface KeepaliveOverview {
   keepaliveConfigured?: boolean
@@ -81,8 +81,8 @@ function buildSendPayload(): JobConfig {
   }
 }
 
-async function refreshKeepaliveSurfaces(): Promise<void> {
-  await refreshTaskSurface('keepalive')
+async function refreshKeepaliveSurfaces(result: SaveTaskConfigResult | null = null): Promise<void> {
+  await refreshTaskSurface('keepalive', result)
 }
 
 async function saveKeepaliveConfig(options?: { revertCheckboxOnError?: boolean }): Promise<void> {

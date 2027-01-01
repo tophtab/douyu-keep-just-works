@@ -1,6 +1,6 @@
-import crypto from 'node:crypto'
 import axios from 'axios'
 import { DOUYU_USER_AGENT, PASSPORT_HTTP_TIMEOUT_MS, getCookieValue, parseCookieRecord, withHttpTimeout } from './api'
+import { randomDeviceId } from './douyu-ws'
 import { readFiniteNumber, readTrimmedString } from './value-coercion'
 
 const SAFE_AUTH_URL = 'https://passport.douyu.com/lapi/passport/iframe/safeAuth'
@@ -103,8 +103,13 @@ function buildCookieHeader(cookieRecord: Record<string, string>): string {
     .join('; ')
 }
 
-function mergeCookieWithAllowedSetCookieHeaders(currentCookie: string, setCookieHeaders: string[], allowedKeys: string[]): string {
+function applyAllowedSetCookieHeaders(
+  currentCookie: string,
+  setCookieHeaders: string[],
+  allowedKeys: string[],
+): { nextCookies: Record<string, string>, returnedKeys: string[] } {
   const nextCookies = parseCookieRecord(currentCookie)
+  const returnedKeys: string[] = []
 
   for (const header of setCookieHeaders) {
     const pair = parseSetCookiePair(header)
@@ -113,26 +118,24 @@ function mergeCookieWithAllowedSetCookieHeaders(currentCookie: string, setCookie
     }
 
     const [name, value] = pair
-    if (allowedKeys.includes(name)) {
-      nextCookies[name] = value
+    if (!allowedKeys.includes(name)) {
+      continue
+    }
+
+    nextCookies[name] = value
+    if (!returnedKeys.includes(name)) {
+      returnedKeys.push(name)
     }
   }
 
-  return buildCookieHeader(nextCookies)
+  return { nextCookies, returnedKeys }
 }
 
-function createDouyuDeviceId(): string {
-  const alphabet = '0123456789abcdefghijklmnopqrstuvwxyz'
-  const bytes = crypto.randomBytes(31)
-  let suffix = ''
-  for (const byte of bytes) {
-    suffix += alphabet[byte % alphabet.length]
-  }
-
-  return `b${suffix}`
+function mergeCookieWithAllowedSetCookieHeaders(currentCookie: string, setCookieHeaders: string[], allowedKeys: string[]): string {
+  return buildCookieHeader(applyAllowedSetCookieHeaders(currentCookie, setCookieHeaders, allowedKeys).nextCookies)
 }
 
-export function createDouyuPassportDeviceCookie(deviceId = createDouyuDeviceId()): string {
+export function createDouyuPassportDeviceCookie(deviceId = randomDeviceId()): string {
   return `dy_did=${deviceId}; acf_did=${deviceId}; game_did=${deviceId}`
 }
 
@@ -143,25 +146,11 @@ function mergeCookieWithSetCookieHeaders(args: {
   requiredKeys: string[]
   missingMessage: string
 }): DouyuPassportSafeAuthResult {
-  const nextCookies = parseCookieRecord(args.currentCookie)
-  const returnedKeys: string[] = []
-
-  for (const header of args.setCookieHeaders) {
-    const pair = parseSetCookiePair(header)
-    if (!pair) {
-      continue
-    }
-
-    const [name, value] = pair
-    if (!args.allowedKeys.includes(name)) {
-      continue
-    }
-
-    nextCookies[name] = value
-    if (!returnedKeys.includes(name)) {
-      returnedKeys.push(name)
-    }
-  }
+  const { nextCookies, returnedKeys } = applyAllowedSetCookieHeaders(
+    args.currentCookie,
+    args.setCookieHeaders,
+    args.allowedKeys,
+  )
 
   const missingKeys = args.requiredKeys.filter(name => !nextCookies[name])
   if (!returnedKeys.length || missingKeys.length > 0) {

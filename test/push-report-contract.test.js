@@ -640,6 +640,106 @@ test('sendCard short-circuits transport timeouts, network failures, and 5xx erro
   assert.equal(axiosCalls[2].body.type, 'markdown')
 })
 
+test('sendCard markdown fallback reuses pinned DNS lookup and sanitizes business, HTTP, and non-object errors', async () => {
+  const axiosCalls = []
+  let dnsLookupCalls = 0
+  let nextAxiosBehavior = async () => ({ data: { success: true } })
+
+  const notify = loadTypeScriptModule('src/docker/runtime-notify.ts', {
+    'node:dns': {
+      promises: {
+        lookup: async () => {
+          dnsLookupCalls += 1
+          return [{ address: '93.184.216.34', family: 4 }]
+        },
+      },
+    },
+    'axios': {
+      post: async (url, body, config) => {
+        axiosCalls.push({ url, body, config })
+        return await nextAxiosBehavior(url, body, config)
+      },
+    },
+  })
+
+  notify.setPushChannelConfig({
+    enabled: true,
+    baseUrl: 'https://push.example.com',
+    token: 'secret-fallback-token-777',
+    mode: 'card',
+  })
+
+  const cardPayload = {
+    title: 'Fallback Failure Card',
+    elements: [{ tag: 'markdown', content: 'full card' }],
+    retryElements: [{ tag: 'markdown', content: 'simplified card' }],
+    fallbackText: 'plain fallback body',
+  }
+
+  // 1. Card rejected -> fallback markdown returns business failure containing token & newline
+  axiosCalls.length = 0
+  dnsLookupCalls = 0
+  let attempt = 0
+  nextAxiosBehavior = async () => {
+    attempt += 1
+    if (attempt <= 2) {
+      return { data: { success: false, message: 'card rejected' } }
+    }
+    return { data: { success: false, message: 'fallback rejected for secret-fallback-token-777\nline2' } }
+  }
+  const businessFail = await notify.sendCard(cardPayload)
+  assert.equal(businessFail.ok, false)
+  assert.equal(businessFail.error, 'fallback rejected for *** line2')
+  assert.equal(businessFail.error.includes('secret-fallback-token-777'), false)
+  assert.equal(axiosCalls.length, 3)
+  assert.equal(axiosCalls[2].body.type, 'markdown')
+  assert.equal(axiosCalls[2].config.lookup, axiosCalls[0].config.lookup)
+  assert.equal(dnsLookupCalls, 1, 'fallback must reuse pinned DNS lookup without extra DNS resolution')
+
+  // 2. Card HTTP 400 -> fallback markdown throws HTTP 500
+  axiosCalls.length = 0
+  dnsLookupCalls = 0
+  attempt = 0
+  nextAxiosBehavior = async () => {
+    attempt += 1
+    if (attempt <= 2) {
+      const err = new Error('Bad Request')
+      err.response = { status: 400 }
+      throw err
+    }
+    const err = new Error('Internal error with secret-fallback-token-777')
+    err.response = { status: 500 }
+    throw err
+  }
+  const httpFail = await notify.sendCard(cardPayload)
+  assert.equal(httpFail.ok, false)
+  assert.equal(httpFail.error, '推送网关返回 HTTP 500')
+  assert.equal(httpFail.error.includes('secret-fallback-token-777'), false)
+  assert.equal(axiosCalls.length, 3)
+  assert.equal(dnsLookupCalls, 1)
+
+  // 3. Card HTTP 422 -> fallback markdown throws non-object string error containing token
+  axiosCalls.length = 0
+  dnsLookupCalls = 0
+  attempt = 0
+  nextAxiosBehavior = async () => {
+    attempt += 1
+    if (attempt <= 2) {
+      const err = new Error('Unprocessable Entity')
+      err.response = { status: 422 }
+      throw err
+    }
+    const nonObjectError = 'raw failure token=secret-fallback-token-777\ttrace'
+    throw nonObjectError
+  }
+  const nonObjectFail = await notify.sendCard(cardPayload)
+  assert.equal(nonObjectFail.ok, false)
+  assert.equal(nonObjectFail.error, 'raw failure token=*** trace')
+  assert.equal(nonObjectFail.error.includes('secret-fallback-token-777'), false)
+  assert.equal(axiosCalls.length, 3)
+  assert.equal(dnsLookupCalls, 1)
+})
+
 test('manual runRuntimeTask releases runTaskWithLock before a pending sendTaskRunCard promise settles', async () => {
   let resolvePush
   const pushStarted = new Promise((resolve) => {

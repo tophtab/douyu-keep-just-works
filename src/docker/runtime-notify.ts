@@ -458,7 +458,7 @@ async function resolveValidatedPushTarget(rawUrl: string): Promise<ResolvedPushT
 
   let resolved: LookupAddress[]
   try {
-    const entries = await dns.promises.lookup(unbracketed, { all: true, verbatim: true })
+    const entries = await dns.promises.lookup(unbracketed, { all: true, order: 'verbatim' })
     resolved = Array.isArray(entries) ? entries : [entries]
   } catch {
     return { ok: false, error: '推送目标地址解析失败' }

@@ -386,13 +386,17 @@ test('POST /api/push-report/channel and POST /api/config enforce push URL valida
 
 test('runtime-notify validates DNS-resolved IPs, disables redirects, and sanitizes upstream errors', async () => {
   const axiosCalls = []
+  const dnsLookupCalls = []
   let nextAxiosBehavior = async () => ({ data: { success: true } })
   let nextDnsRecords = [{ address: '93.184.216.34', family: 4 }]
 
   const notify = loadTypeScriptModule('src/docker/runtime-notify.ts', {
     'node:dns': {
       promises: {
-        lookup: async () => nextDnsRecords,
+        lookup: async (hostname, options) => {
+          dnsLookupCalls.push({ hostname, options })
+          return nextDnsRecords
+        },
       },
     },
     'axios': {
@@ -416,6 +420,10 @@ test('runtime-notify validates DNS-resolved IPs, disables redirects, and sanitiz
     fallbackText: 'hello',
   })
   assert.deepEqual(okCard, { ok: true })
+  assert.equal(dnsLookupCalls.length, 1)
+  assert.equal(dnsLookupCalls[0].hostname, 'push.example.com')
+  assert.deepEqual(dnsLookupCalls[0].options, { all: true, order: 'verbatim' })
+  assert.equal(Object.hasOwn(dnsLookupCalls[0].options, 'verbatim'), false)
   assert.equal(axiosCalls.length, 1)
   assert.equal(axiosCalls[0].config.maxRedirects, 0)
   assert.equal(typeof axiosCalls[0].config.lookup, 'function')

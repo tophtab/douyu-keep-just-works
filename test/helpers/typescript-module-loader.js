@@ -37,11 +37,11 @@ function loadTypeScriptModule(relativePath, mocks = {}, cache = new Map()) {
   const output = ts.transpileModule(source, {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022,
+      target: ts.ScriptTarget.ES2024,
       esModuleInterop: true,
     },
   }).outputText
-  const loadedModule = new Module(filename, module.parent)
+  const loadedModule = new Module(filename)
   loadedModule.filename = filename
   loadedModule.paths = Module._nodeModulePaths(path.dirname(filename))
   cache.set(cacheKey, loadedModule)

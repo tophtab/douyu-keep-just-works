@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer'
 import crypto from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { writeAtomicFile } from './file-utils'
 
 /**
  * WebUI 登录密码存储。
@@ -54,24 +55,6 @@ function derive(password: string, salt: string): Promise<string> {
     resolve(derivedKey.toString('hex'))
   })
   return promise
-}
-
-async function writeAtomicFile(filePath: string, payload: string): Promise<void> {
-  const dir = path.dirname(filePath)
-  await fs.promises.mkdir(dir, { recursive: true })
-  const tmp = `${filePath}.${crypto.randomUUID()}.tmp`
-  try {
-    await fs.promises.writeFile(tmp, payload, { encoding: 'utf-8', mode: 0o600 })
-    await fs.promises.rename(tmp, filePath)
-  } catch (error) {
-    await fs.promises.rm(tmp, { force: true }).catch(() => {})
-    throw error
-  }
-  try {
-    await fs.promises.chmod(filePath, 0o600)
-  } catch {
-    // 某些挂载点不支持 chmod，忽略
-  }
 }
 
 function safeEqual(a: string, b: string): boolean {

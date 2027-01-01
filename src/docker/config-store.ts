@@ -1,12 +1,11 @@
-import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import process from 'node:process'
 import { normalizeDockerConfig } from '../core/config-normalization'
 import type { DockerConfig, LoginCookiesConfig } from '../core/types'
 import { asRecord } from '../core/value-coercion'
 import type { UnknownRecord } from '../core/value-coercion'
 import { jsonEquals } from './config-equality'
+import { writeAtomicFile } from './file-utils'
 import { TASK_TYPES } from './task-metadata'
 
 export type DockerConfigUpdate = Partial<DockerConfig>
@@ -35,30 +34,11 @@ export function saveConfigToDisk(configPath: string, config: DockerConfig): void
 
 const configWriteQueues = new Map<string, Promise<void>>()
 
-async function ensureConfigFileMode(filePath: string, mode: number): Promise<void> {
-  try {
-    await fs.promises.chmod(filePath, mode)
-  } catch {
-    // 某些挂载点不支持 chmod，忽略
-  }
-}
-
 export async function saveConfigToDiskAsync(configPath: string, config: DockerConfig): Promise<void> {
   const resolvedConfigPath = path.resolve(configPath)
   const previous = configWriteQueues.get(resolvedConfigPath) ?? Promise.resolve()
   const current = previous.then(async () => {
-    const dir = path.dirname(resolvedConfigPath)
-    await fs.promises.mkdir(dir, { recursive: true })
-    const tempPath = `${resolvedConfigPath}.${process.pid}.${randomUUID()}.tmp`
-    try {
-      await fs.promises.writeFile(tempPath, JSON.stringify(config, null, 2), { encoding: 'utf-8', mode: 0o600 })
-      await ensureConfigFileMode(tempPath, 0o600)
-      await fs.promises.rename(tempPath, resolvedConfigPath)
-      await ensureConfigFileMode(resolvedConfigPath, 0o600)
-    } catch (error: unknown) {
-      await fs.promises.unlink(tempPath).catch(() => {})
-      throw error
-    }
+    await writeAtomicFile(resolvedConfigPath, JSON.stringify(config, null, 2))
   })
   const queueTail = current.catch(() => {}).finally(() => {
     if (configWriteQueues.get(resolvedConfigPath) === queueTail) {

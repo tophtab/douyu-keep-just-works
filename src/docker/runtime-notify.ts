@@ -1,5 +1,4 @@
 import type { CookieStatusSummary, DockerConfig, PushChannelConfig, TaskRunIntimacy, TaskRunRecord } from '../core/types'
-import { randomUUID } from 'node:crypto'
 import type { LookupAddress } from 'node:dns'
 import * as dns from 'node:dns'
 import * as fs from 'node:fs'
@@ -11,6 +10,7 @@ import axios from 'axios'
 import { errorMessage } from '../core/errors'
 import { validatePushChannelUrl, validatePushTargetIp } from './config-validation'
 import { getNextCronRuns } from './cron'
+import { writeAtomicFile } from './file-utils'
 import { scrubSensitive } from './logger'
 import { getTaskConfig, getTaskLabel, isTaskEnabled, TASK_TYPES } from './task-metadata'
 import { buildTaskRunSummary, collectDeliveries } from './runtime-task-summary'
@@ -152,14 +152,6 @@ function nowIso(): string {
   return new Date().toISOString()
 }
 
-async function ensureRunHistoryFileMode(filePath: string, mode: number): Promise<void> {
-  try {
-    await fs.promises.chmod(filePath, mode)
-  } catch {
-    // 某些挂载点不支持 chmod，忽略
-  }
-}
-
 function serializeRunHistorySnapshot(): string {
   const records: TaskRunRecord[] = []
   for (const list of runHistory.values()) {
@@ -186,16 +178,10 @@ async function drainRunHistoryQueue(): Promise<void> {
     const filePath = pendingRunHistoryFilePath
     pendingRunHistoryFilePath = null
 
-    const tmp = `${filePath}.${process.pid}.${randomUUID()}.tmp`
     try {
       const payload = serializeRunHistorySnapshot()
-      await fs.promises.writeFile(tmp, payload, { encoding: 'utf-8', mode: 0o600 })
-      // 本卷（btrfs+trimacl）新建文件默认 0000，写模式参数不生效，必须显式 chmod 后再改名
-      await ensureRunHistoryFileMode(tmp, 0o600)
-      await fs.promises.rename(tmp, filePath)
-      await ensureRunHistoryFileMode(filePath, 0o600)
+      await writeAtomicFile(filePath, payload, { ensureDir: false })
     } catch {
-      await fs.promises.unlink(tmp).catch(() => {})
       // 落盘失败不影响任务本身，只是重启后日报会缺历史
     }
   }
@@ -507,24 +493,25 @@ function sanitizeUpstreamMessage(message: unknown, token?: string): string {
   return cleaned || '推送失败'
 }
 
+function extractPushErrorInfo(error: unknown): { code: string, status: number | undefined } {
+  if (typeof error !== 'object' || error === null) {
+    return { code: '', status: undefined }
+  }
+  const errRecord = error as { code?: unknown, response?: { status?: unknown } }
+  return {
+    code: typeof errRecord.code === 'string' ? errRecord.code : '',
+    status: typeof errRecord.response?.status === 'number' ? errRecord.response.status : undefined,
+  }
+}
+
 function isRedirectError(error: unknown): boolean {
-  const errRecord = typeof error === 'object' && error !== null
-    ? error as { code?: unknown, response?: { status?: unknown } }
-    : undefined
-  const status = typeof errRecord?.response?.status === 'number'
-    ? errRecord.response.status
-    : undefined
-  return errRecord?.code === 'ERR_FR_TOO_MANY_REDIRECTS'
+  const { code, status } = extractPushErrorInfo(error)
+  return code === 'ERR_FR_TOO_MANY_REDIRECTS'
     || (status !== undefined && status >= 300 && status < 400)
 }
 
 function isCardRejectionError(error: unknown): boolean {
-  const errRecord = typeof error === 'object' && error !== null
-    ? error as { response?: { status?: unknown } }
-    : undefined
-  const status = typeof errRecord?.response?.status === 'number'
-    ? errRecord.response.status
-    : undefined
+  const { status } = extractPushErrorInfo(error)
   return status === 400 || status === 413 || status === 422
 }
 
@@ -532,13 +519,7 @@ function sanitizePushError(error: unknown, token?: string): string {
   if (isRedirectError(error)) {
     return '推送目标发生重定向，已拒绝'
   }
-  const errRecord = typeof error === 'object' && error !== null
-    ? error as { code?: unknown, response?: { status?: unknown } }
-    : undefined
-  const status = typeof errRecord?.response?.status === 'number'
-    ? errRecord.response.status
-    : undefined
-  const code = typeof errRecord?.code === 'string' ? errRecord.code : ''
+  const { code, status } = extractPushErrorInfo(error)
 
   if (code === 'ECONNABORTED' || code === 'ETIMEDOUT') {
     return '推送请求超时'
@@ -625,19 +606,7 @@ export async function sendCard(args: {
 
   console.error('[通知] 卡片全部失败，降级为文本')
 
-  try {
-    const resp = await axios.post(url, {
-      title: args.title.slice(0, 200),
-      content: args.fallbackText,
-      type: 'markdown',
-    }, requestConfig)
-    if (resp.data?.success === false) {
-      return { ok: false, error: sanitizeUpstreamMessage(resp.data?.message, settings.token) }
-    }
-    return { ok: true }
-  } catch (error: unknown) {
-    return { ok: false, error: sanitizePushError(error, settings.token) }
-  }
+  return await sendText(url, args.title, args.fallbackText, { lookup: target.lookup, token: settings.token })
 }
 
 async function sendText(

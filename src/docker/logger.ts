@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { ensureFileMode } from './file-utils'
 
 export interface LogEntry {
   timestamp: string
@@ -46,14 +47,6 @@ let writeFlushPromise: Promise<void> | null = null
 function ensureFileModeSync(file: string, mode: number): void {
   try {
     fs.chmodSync(file, mode)
-  } catch {
-    // 某些挂载点不支持 chmod，忽略
-  }
-}
-
-async function ensureFileMode(file: string, mode: number): Promise<void> {
-  try {
-    await fs.promises.chmod(file, mode)
   } catch {
     // 某些挂载点不支持 chmod，忽略
   }

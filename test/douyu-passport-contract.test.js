@@ -161,6 +161,58 @@ test('safeAuth helper rejects responses without usable main-site auth fields', (
   )
 })
 
+test('createDouyuPassportDeviceCookie without arguments generates a b-prefixed 32-char lowercase alphanumeric device ID', () => {
+  const { createDouyuPassportDeviceCookie } = loadTypeScriptModule('src/core/douyu-passport.ts')
+
+  const cookie = createDouyuPassportDeviceCookie()
+  const match = /^dy_did=(b[0-9a-z]{31}); acf_did=(b[0-9a-z]{31}); game_did=(b[0-9a-z]{31})$/.exec(cookie)
+  assert.ok(match, `unexpected device cookie format: ${cookie}`)
+  assert.equal(match[1], match[2])
+  assert.equal(match[2], match[3])
+})
+
+test('Set-Cookie merge deduplicates repeated keys, ignores non-whitelisted keys, and rejects empty overwrite of required keys', () => {
+  const { mergeMainCookieWithSetCookieHeaders, mergePassportCookieWithSetCookieHeaders } = loadTypeScriptModule('src/core/douyu-passport.ts')
+
+  const merged = mergeMainCookieWithSetCookieHeaders('keep=1; acf_uid=old', [
+    'acf_uid=first; Path=/',
+    'acf_auth=auth-1; Path=/',
+    'acf_stk=stk-1; Path=/',
+    'acf_ltkid=ltk-1; Path=/',
+    'acf_biz=biz-1; Path=/',
+    'acf_ct=ct-1; Path=/',
+    'acf_uid=second; Path=/',
+    'non_whitelisted=ignored; Path=/',
+    'malformed-header-without-equals',
+  ])
+
+  assert.deepEqual(JSON.parse(JSON.stringify(merged.returnedKeys)), [
+    'acf_auth',
+    'acf_biz',
+    'acf_ct',
+    'acf_ltkid',
+    'acf_stk',
+    'acf_uid',
+  ])
+  assert.match(merged.refreshedCookie, /keep=1/)
+  assert.match(merged.refreshedCookie, /acf_uid=second/)
+  assert.doesNotMatch(merged.refreshedCookie, /acf_uid=first/)
+  assert.doesNotMatch(merged.refreshedCookie, /non_whitelisted/)
+
+  assert.throws(
+    () => mergeMainCookieWithSetCookieHeaders(
+      'acf_uid=u; acf_auth=a; acf_stk=s; acf_ltkid=l; acf_biz=b; acf_ct=c',
+      ['acf_auth=; Path=/; Max-Age=0'],
+    ),
+    /safeAuth 未返回可用主站登录字段，缺少 acf_auth/,
+  )
+
+  assert.throws(
+    () => mergePassportCookieWithSetCookieHeaders('LTP0=valid; dy_did=did', ['LTP0=; Path=/']),
+    /扫码登录 passport 未返回可用字段，缺少 LTP0/,
+  )
+})
+
 test('QR challenge carries backend-owned passport device cookie', async () => {
   let request
   const axiosMock = {

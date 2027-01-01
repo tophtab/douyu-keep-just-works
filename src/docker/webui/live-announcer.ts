@@ -96,22 +96,12 @@ export function announceAssertive(message: string, options: Omit<AnnounceOptions
   announce(message, { ...options, politeness: 'assertive' })
 }
 
-export function clearAnnouncements(): void {
-  for (const politeness of ['polite', 'assertive'] as const) {
-    const channel = channels[politeness]
-    clearChannelTimers(channel)
-    channel.message.value = ''
-    channel.lastDedupMessage = ''
-  }
-}
-
 export function useLiveAnnouncer() {
   return {
     announce,
     announceAssertive,
     announcePolite,
     assertiveMessage,
-    clearAnnouncements,
     politeMessage,
   }
 }

@@ -376,10 +376,6 @@ export function initLogStore(dir: string): void {
   nextSeq = 1 + logs.length
 }
 
-export function isLogStoreEnabled(): boolean {
-  return logDir !== null
-}
-
 export function addLog(category: string, message: string): void {
   const entry: LogEntry = {
     timestamp: createTimestamp(),

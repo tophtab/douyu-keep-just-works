@@ -13,7 +13,6 @@ export interface TaskDefinition {
   label: string
   logCategory: string
   notConfiguredMessage: string
-  statusCacheScope: TaskStatusCacheScope
   configChangeScope?: TaskStatusCacheScope
   requiresFansSync: boolean
   requiresSendRooms: boolean
@@ -33,7 +32,6 @@ export const TASK_DEFINITIONS: TaskDefinition[] = [
     label: '领取任务',
     logCategory: '领取',
     notConfiguredMessage: '领取任务未配置',
-    statusCacheScope: 'fans',
     requiresFansSync: false,
     requiresSendRooms: false,
     getConfig: config => config?.collectGift,
@@ -45,7 +43,6 @@ export const TASK_DEFINITIONS: TaskDefinition[] = [
     label: '保活任务',
     logCategory: '保活',
     notConfiguredMessage: '保活任务未配置',
-    statusCacheScope: 'fans',
     configChangeScope: 'fans',
     requiresFansSync: true,
     requiresSendRooms: false,
@@ -59,7 +56,6 @@ export const TASK_DEFINITIONS: TaskDefinition[] = [
     label: '双倍任务',
     logCategory: '双倍',
     notConfiguredMessage: '双倍任务未配置',
-    statusCacheScope: 'fans',
     configChangeScope: 'fans',
     requiresFansSync: true,
     requiresSendRooms: false,
@@ -73,7 +69,6 @@ export const TASK_DEFINITIONS: TaskDefinition[] = [
     label: '临期任务',
     logCategory: '临期',
     notConfiguredMessage: '临期任务未配置',
-    statusCacheScope: 'fans',
     configChangeScope: 'fans',
     requiresFansSync: true,
     requiresSendRooms: true,
@@ -90,7 +85,6 @@ export const TASK_DEFINITIONS: TaskDefinition[] = [
     label: '鱼吧签到任务',
     logCategory: '鱼吧',
     notConfiguredMessage: '鱼吧签到任务未配置',
-    statusCacheScope: 'yuba',
     configChangeScope: 'yuba',
     requiresFansSync: false,
     requiresSendRooms: false,
@@ -184,10 +178,6 @@ export function needsFansSyncForTaskUpdate(config: TaskConfigUpdateMap): boolean
 
 export function getTaskConfigChangeScope(type: TaskType): TaskStatusCacheScope | undefined {
   return getTaskDefinition(type).configChangeScope
-}
-
-export function getTaskStatusCacheScope(type: TaskType): TaskStatusCacheScope {
-  return getTaskDefinition(type).statusCacheScope
 }
 
 export function getTaskRoomCount(type: TaskType, config: DockerConfig[TaskType] | undefined): number | undefined {

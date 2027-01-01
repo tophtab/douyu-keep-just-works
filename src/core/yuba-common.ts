@@ -6,7 +6,6 @@ export { errorMessage } from './errors'
 export const YUBA_HOST = 'https://yuba.douyu.com'
 export const YUBA_MAPI_HOST = 'https://mapi-yuba.douyu.com'
 
-const MULTIPART_BOUNDARY_PREFIX = '----DouyuKeepBoundary'
 const DOUYU_DY_TOKEN_COOKIE_KEYS = ['acf_uid', 'acf_biz', 'acf_stk', 'acf_ct', 'acf_ltkid']
 
 export type YubaBody = Record<string, unknown>
@@ -49,18 +48,6 @@ export function getYubaErrorMessage(body: YubaBody, fallbackMessage: string): st
   return readString(body.msg ?? body.message, fallbackMessage) || fallbackMessage
 }
 
-export function createMultipartFormBody(fields: Record<string, string>): { body: string; contentType: string } {
-  const boundary = `${MULTIPART_BOUNDARY_PREFIX}${Date.now().toString(16)}`
-  const parts = Object.entries(fields).map(([key, value]) => {
-    return `--${boundary}\r\nContent-Disposition: form-data; name="${key}"\r\n\r\n${value}\r\n`
-  })
-
-  return {
-    body: `${parts.join('')}--${boundary}--\r\n`,
-    contentType: `multipart/form-data; boundary=${boundary}`,
-  }
-}
-
 export function makeYubaHeaders(cookie: string, referer: string, extraHeaders: Record<string, string> = {}) {
   return makeHeaders(cookie, {
     referer,
@@ -99,12 +86,4 @@ export function makeYubaMobileTokenHeaders(yubaCookie: string, mainCookie: strin
       ...extraHeaders,
     },
   })
-}
-
-export function getYubaCsrfToken(cookie: string): string {
-  const token = getCookieValue(cookie, 'acf_yb_t')
-  if (!token) {
-    throw new Error('Cookie中没有找到acf_yb_t，鱼吧签到需要包含鱼吧登录态')
-  }
-  return token
 }

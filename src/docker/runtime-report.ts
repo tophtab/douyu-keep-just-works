@@ -26,7 +26,6 @@ function formatScheduleForLog(iso?: string): string {
 export class DockerReportScheduler {
   private job: CronJob | null = null
   private cron = ''
-  private enabled = false
 
   constructor(private readonly deps: DockerReportSchedulerDeps) {}
 
@@ -44,18 +43,15 @@ export class DockerReportScheduler {
         this.stop()
         this.deps.logSystem(`推送汇总已停用`)
       }
-      this.enabled = false
       this.cron = cron
       return
     }
 
     if (this.job && this.cron === cron) {
-      this.enabled = true
       return
     }
 
     this.stop()
-    this.enabled = true
     this.cron = cron
 
     try {
@@ -91,9 +87,5 @@ export class DockerReportScheduler {
       this.job.stop()
       this.job = null
     }
-  }
-
-  isEnabled(): boolean {
-    return this.enabled
   }
 }

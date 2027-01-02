@@ -425,9 +425,12 @@ test('saveCookie, refreshTaskSurface, and QR login completion skip redundant GET
 
   // refreshTaskSurface passes skipConfigReload: true when POST /api/config returned result.config
   const taskRefreshCalls = []
+  const managedFansCalls = []
   const taskActions = loadTypeScriptModule('src/docker/webui/task-page-actions.ts', {
     './resource-fans': {
-      applyManagedFansResponse: () => {},
+      applyManagedFansResponse: (result, options) => {
+        managedFansCalls.push({ result, options })
+      },
       loadFansStatus: async () => true,
     },
     './resource-state': {
@@ -452,6 +455,22 @@ test('saveCookie, refreshTaskSurface, and QR login completion skip redundant GET
 
   await taskActions.refreshTaskSurface('collect', null)
   assert.deepEqual(taskRefreshCalls[1].opts, { skipConfigReload: false })
+
+  await taskActions.refreshTaskSurface('yuba', { config: savedConfig })
+  assert.equal(taskRefreshCalls[2].tab, 'yuba')
+  assert.deepEqual(taskRefreshCalls[2].opts, { skipConfigReload: true })
+  assert.deepEqual(managedFansCalls[2], {
+    result: { config: savedConfig },
+    options: { updateFans: false },
+  })
+
+  await taskActions.refreshTaskSurface('yuba', null)
+  assert.equal(taskRefreshCalls[3].tab, 'yuba')
+  assert.deepEqual(taskRefreshCalls[3].opts, { skipConfigReload: false })
+  assert.deepEqual(managedFansCalls[3], {
+    result: null,
+    options: { updateFans: false },
+  })
 })
 
 test('useCookieLoginPage skips POST /api/cookie-source/check when non-cookie settings change and runs it once when cookies change', async () => {
@@ -553,6 +572,11 @@ test('collect, keepalive, double, and expiring task pages forward save/disable r
       allocationMode: 'weighted',
       roomAllocations: {},
     },
+    yubaCheckIn: {
+      enabled: true,
+      cron: '0 12 * * *',
+      mode: 'followed',
+    },
   }
   const savedFans = [{ roomId: 1001, name: 'TestRoom', level: 10 }]
 
@@ -588,6 +612,14 @@ test('collect, keepalive, double, and expiring task pages forward save/disable r
       saveKey: 'saveExpiringGiftConfig',
       toggleKey: 'handleExpiringToggle',
       expectedUpdateFans: true,
+    },
+    {
+      modulePath: 'src/docker/webui/yuba.ts',
+      exportName: 'useYubaTaskPage',
+      enabledKey: 'yubaEnabled',
+      saveKey: 'saveYubaConfig',
+      toggleKey: 'handleYubaToggle',
+      expectedUpdateFans: false,
     },
   ]
 
@@ -654,6 +686,7 @@ test('collect, keepalive, double, and expiring task pages forward save/disable r
       './resource-yuba': {
         clearYubaCookieBackedData: () => {},
         loadYubaStatus: async () => true,
+        yubaStatus: createRef([]),
         yubaStatusError: createRef(''),
         yubaStatusLoaded: createRef(false),
         yubaStatusLoading: createRef(false),

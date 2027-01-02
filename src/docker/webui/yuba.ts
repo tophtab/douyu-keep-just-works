@@ -2,10 +2,11 @@ import type { YubaCheckInConfig, YubaCheckInMode, YubaGroupStatus } from '../../
 import { computed, ref, watch } from 'vue'
 import { DEFAULT_YUBA_CHECK_IN_CRON, DEFAULT_YUBA_CHECK_IN_MODE } from '../../core/task-defaults'
 import { useCronPreview } from './composables/use-cron-preview'
-import { rawConfig as sharedRawConfig, setRawConfig } from './resource-config'
-import { loadLogs, loadOverview, overview as sharedOverview, refreshOverviewSurface } from './resource-state'
+import { rawConfig as sharedRawConfig } from './resource-config'
+import { loadLogs, loadOverview, overview as sharedOverview } from './resource-state'
 import { loadYubaStatus as loadResourceYubaStatus, yubaStatus as sharedYubaStatus, yubaStatusError as sharedYubaStatusError, yubaStatusLoaded as sharedYubaStatusLoaded, yubaStatusLoading as sharedYubaStatusLoading } from './resource-yuba'
-import { createPendingTaskCard, createScheduledTaskCard, disableTaskConfig, hasCookieSourceConfigured, isHttpUnauthorized, isScheduledTaskReady, isTaskEnabled, saveTaskConfig, triggerTask } from './task-shared'
+import { createOverviewTaskCard, disableEnabledTask, refreshTaskSurface, saveEnabledTask, toggleEnabledTask } from './task-page-actions'
+import { hasCookieSourceConfigured, isHttpUnauthorized, isScheduledTaskReady, isTaskEnabled, triggerTask } from './task-shared'
 import type { CookieSourceConfig, SaveTaskConfigResult, TaskRunStatus } from './task-shared'
 
 interface YubaOverview {
@@ -62,16 +63,11 @@ function applyResourceState(): void {
 }
 
 async function refreshYubaSurfaces(result: SaveTaskConfigResult | null = null): Promise<void> {
-  if (result?.config) {
-    setRawConfig(result.config)
-  }
-  await refreshOverviewSurface('yuba', false, false, {
-    skipConfigReload: Boolean(result?.config),
-  })
+  await refreshTaskSurface('yuba', result)
 }
 
 async function saveYubaConfig(options?: { revertCheckboxOnError?: boolean }): Promise<void> {
-  await saveTaskConfig({
+  await saveEnabledTask({
     payload: {
       yubaCheckIn: {
         enabled: true,
@@ -81,11 +77,8 @@ async function saveYubaConfig(options?: { revertCheckboxOnError?: boolean }): Pr
     },
     successMessage: '鱼吧签到任务已保存并启用',
     failurePrefix: '保存并启用鱼吧签到任务失败：',
-    setEnabled: (enabled) => {
-      yubaEnabled.value = enabled
-    },
+    enabled: yubaEnabled,
     revertCheckboxOnError: options?.revertCheckboxOnError,
-    isUnauthorizedError: isHttpUnauthorized,
     refresh: refreshYubaSurfaces,
   })
 }
@@ -96,7 +89,7 @@ async function disableYubaConfig(): Promise<void> {
     cron: DEFAULT_YUBA_CHECK_IN_CRON,
     mode: DEFAULT_YUBA_CHECK_IN_MODE,
   }
-  await disableTaskConfig({
+  await disableEnabledTask({
     payload: {
       yubaCheckIn: {
         enabled: false,
@@ -109,7 +102,6 @@ async function disableYubaConfig(): Promise<void> {
     restoreEnabled: () => {
       yubaEnabled.value = true
     },
-    isUnauthorizedError: isHttpUnauthorized,
     refresh: refreshYubaSurfaces,
   })
 }
@@ -132,17 +124,17 @@ function formatOptionalNumber(value: unknown): string {
 
 export function useYubaTaskPage() {
   const yubaTaskCard = computed(() => {
-    if (!overview.value || !rawConfig.value) {
-      return createPendingTaskCard('模式')
-    }
-
-    const configured = Boolean(overview.value.yubaCheckInConfigured)
-    const status = overview.value.status?.yubaCheckIn || {}
-    return createScheduledTaskCard(
-      { enabled: configured, ready: isScheduledTaskReady('yubaCheckIn', rawConfig.value) },
+    const currentOverview = overview.value
+    const configured = Boolean(currentOverview?.yubaCheckInConfigured)
+    const status = currentOverview?.status?.yubaCheckIn || {}
+    return createOverviewTaskCard({
+      overviewReady: Boolean(currentOverview) && Boolean(rawConfig.value),
+      pendingThirdLabel: '模式',
+      configured,
+      ready: isScheduledTaskReady('yubaCheckIn', rawConfig.value),
       status,
-      { label: '模式', value: yubaMode.value === 'followed' ? '签到全部已关注鱼吧' : String(yubaMode.value || '-') },
-    )
+      thirdCell: { label: '模式', value: yubaMode.value === 'followed' ? '签到全部已关注鱼吧' : String(yubaMode.value || '-') },
+    })
   })
 
   const yubaEmptyText = computed(() => {
@@ -182,11 +174,7 @@ export function useYubaTaskPage() {
   const showYubaTable = computed(() => hasCookieSourceConfigured(rawConfig.value) && yubaMode.value === 'followed' && yubaStatusLoaded.value && yubaTableRows.value.length > 0)
 
   function handleYubaToggle(): void {
-    if (yubaEnabled.value) {
-      void saveYubaConfig({ revertCheckboxOnError: true })
-      return
-    }
-    void disableYubaConfig()
+    toggleEnabledTask(yubaEnabled, saveYubaConfig, disableYubaConfig)
   }
 
   watch([sharedRawConfig, sharedOverview, sharedYubaStatus, sharedYubaStatusError, sharedYubaStatusLoaded, sharedYubaStatusLoading], applyResourceState, { immediate: true })

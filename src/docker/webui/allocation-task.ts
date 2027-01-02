@@ -30,16 +30,13 @@ export function doubleAllocationModeToModel(mode: unknown, defaultMode: DoubleCa
 }
 
 export function buildDoubleAllocationConfig(rows: AllocationFanRow[], model: DoubleCardAllocationTaskModel): DoubleCardAllocationConfig {
-  if (model === 2) {
+  if (model === 3) {
     return {
-      allocationMode: 'fixed',
-      roomAllocations: Object.fromEntries(rows.map(row => [String(row.roomId), { count: Number(row.value || 0) }])),
+      allocationMode: 'weighted_multiplier',
+      roomAllocations: buildRoomAllocations(rows, 'weight'),
     }
   }
-  return {
-    allocationMode: model === 3 ? 'weighted_multiplier' : 'weighted',
-    roomAllocations: Object.fromEntries(rows.map(row => [String(row.roomId), { weight: Number(row.value || 0) }])),
-  }
+  return buildAllocationConfig(rows, model)
 }
 
 export function getDoubleAllocationValueLabel(model: DoubleCardAllocationTaskModel): string {
@@ -80,12 +77,12 @@ export function buildAllocationConfig(rows: AllocationFanRow[], model: Allocatio
   if (model === 2) {
     return {
       allocationMode: 'fixed',
-      roomAllocations: Object.fromEntries(rows.map(row => [String(row.roomId), { count: Number(row.value || 0) }])),
+      roomAllocations: buildRoomAllocations(rows, 'count'),
     }
   }
   return {
     allocationMode: 'weighted',
-    roomAllocations: Object.fromEntries(rows.map(row => [String(row.roomId), { weight: Number(row.value || 0) }])),
+    roomAllocations: buildRoomAllocations(rows, 'weight'),
   }
 }
 
@@ -104,6 +101,15 @@ export function updateAllocationRowValue<T extends { value: number }>(row: T, va
 export function formatRatioPercent(value: number): string {
   const rounded = Math.round(value * 10) / 10
   return `${rounded.toFixed(1).replace(/\.0$/, '')}%`
+}
+
+function buildRoomAllocations<TKey extends 'count' | 'weight'>(
+  rows: AllocationFanRow[],
+  key: TKey,
+): Record<string, Record<TKey, number>> {
+  return Object.fromEntries(
+    rows.map(row => [String(row.roomId), { [key]: Number(row.value || 0) } as Record<TKey, number>]),
+  )
 }
 
 function getAllocationValue(allocation: { weight?: number; count?: number }, model: AllocationTaskModel): number {

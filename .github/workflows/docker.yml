@@ -131,6 +131,31 @@ jobs:
               echo "Release tags must use Vx.y.z or vx.y.z, for example V2.2.0." >&2
               exit 1
             fi
+
+            pkg_version="$(jq -r '.version // empty' package.json)"
+            lock_version="$(jq -r '.version // empty' package-lock.json)"
+            lock_root_version="$(jq -r '.packages[""].version // empty' package-lock.json)"
+
+            version_mismatches=()
+            if [[ "${pkg_version}" != "${VERSION}" ]]; then
+              version_mismatches+=("package.json (.version): ${pkg_version:-<missing>}")
+            fi
+            if [[ "${lock_version}" != "${VERSION}" ]]; then
+              version_mismatches+=("package-lock.json (.version): ${lock_version:-<missing>}")
+            fi
+            if [[ "${lock_root_version}" != "${VERSION}" ]]; then
+              version_mismatches+=("package-lock.json (.packages[\"\"].version): ${lock_root_version:-<missing>}")
+            fi
+
+            if (( ${#version_mismatches[@]} > 0 )); then
+              echo "Release tag version (${VERSION}) does not match package metadata:" >&2
+              for mismatch in "${version_mismatches[@]}"; do
+                echo "  - ${mismatch}" >&2
+              done
+              echo "Run 'npm version ${VERSION}' to keep package.json, package-lock.json, and the release tag aligned." >&2
+              exit 1
+            fi
+
             TAGS=("${IMAGE}:${VERSION}" "${IMAGE}:latest")
             CHANNEL="release"
             PUSH="true"
@@ -451,6 +476,10 @@ jobs:
       - validate
       - release-platform
     if: needs.validate.outputs.channel == 'release'
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -471,6 +500,7 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Create multi-arch release manifest
+        id: manifest
         env:
           PUBLIC_TAGS_RAW: ${{ needs.validate.outputs.tags }}
         run: |
@@ -479,11 +509,20 @@ jobs:
           mapfile -t PUBLIC_TAGS <<<"${PUBLIC_TAGS_RAW}"
 
           tag_args=()
+          primary_tag=""
           for tag in "${PUBLIC_TAGS[@]}"; do
             if [[ -n "${tag}" ]]; then
+              if [[ -z "${primary_tag}" ]]; then
+                primary_tag="${tag}"
+              fi
               tag_args+=(--tag "${tag}")
             fi
           done
+
+          if [[ -z "${primary_tag}" ]]; then
+            echo "No release tags were provided for multi-arch manifest creation." >&2
+            exit 1
+          fi
 
           sources=()
           for digest in /tmp/digests/*; do
@@ -492,6 +531,20 @@ jobs:
 
           docker buildx imagetools create "${tag_args[@]}" "${sources[@]}"
 
+          index_digest="$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "${primary_tag}")"
+          if [[ ! "${index_digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Failed to capture multi-arch image index digest for ${primary_tag}: got '${index_digest}'" >&2
+            exit 1
+          fi
+
+          echo "digest=${index_digest}" >> "$GITHUB_OUTPUT"
+
+      - name: Attest multi-arch image provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: index.docker.io/tophtab/douyu-keep-just-works
+          subject-digest: ${{ steps.manifest.outputs.digest }}
+
   fnos-fpk:
     needs:
       - validate
@@ -499,6 +552,8 @@ jobs:
     if: needs.validate.outputs.channel == 'release'
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/fnos-fpk.yml
     with:
       release_tag: ${{ github.ref_name }}

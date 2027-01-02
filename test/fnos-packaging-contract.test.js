@@ -103,3 +103,52 @@ test('fnOS release waits for the tagged multi-architecture Docker image', () => 
   assert.match(fnosWorkflow, /gh release create "\$RELEASE_TAG" --verify-tag/)
   assert.match(fnosWorkflow, /gh release upload "\$RELEASE_TAG"[\s\S]*--clobber/)
 })
+
+test('release workflows enforce tag version alignment with package.json and package-lock.json', () => {
+  const pkg = JSON.parse(readRepoFile('package.json'))
+  const lock = JSON.parse(readRepoFile('package-lock.json'))
+
+  assert.match(pkg.version, /^\d+\.\d+\.\d+$/, 'package.json version must use x.y.z semver')
+  assert.equal(lock.version, pkg.version, 'package-lock.json .version must match package.json .version')
+  assert.equal(
+    lock.packages?.['']?.version,
+    pkg.version,
+    'package-lock.json .packages[""].version must match package.json .version',
+  )
+
+  const dockerWorkflow = readRepoFile('.github/workflows/docker.yml')
+  const fnosWorkflow = readRepoFile('.github/workflows/fnos-fpk.yml')
+
+  const dockerPrepareTagsMatch = dockerWorkflow.match(
+    /- name: Prepare Docker tags\n([\s\S]*?)\n {2}docker:\n/,
+  )
+  assert.ok(dockerPrepareTagsMatch, 'Expected Prepare Docker tags step in docker.yml')
+  const dockerPrepareTags = dockerPrepareTagsMatch[1]
+
+  const fnosResolveVersionMatch = fnosWorkflow.match(
+    /- name: Resolve release version\n([\s\S]*?)\n {6}- name: Set up Docker Buildx\n/,
+  )
+  assert.ok(fnosResolveVersionMatch, 'Expected Resolve release version step in fnos-fpk.yml')
+  const fnosResolveVersion = fnosResolveVersionMatch[1]
+
+  for (const [label, stepScript] of [
+    ['docker.yml Prepare Docker tags', dockerPrepareTags],
+    ['fnos-fpk.yml Resolve release version', fnosResolveVersion],
+  ]) {
+    assert.match(stepScript, /jq -r '\.version \/\/ empty' package\.json/, `${label} must read package.json .version via jq`)
+    assert.match(stepScript, /jq -r '\.version \/\/ empty' package-lock\.json/, `${label} must read package-lock.json .version via jq`)
+    assert.match(
+      stepScript,
+      /jq -r '\.packages\[""\]\.version \/\/ empty' package-lock\.json/,
+      `${label} must read package-lock.json .packages[""].version via jq`,
+    )
+    assert.match(stepScript, /"\$\{pkg_version\}" != "\$\{VERSION\}"/, `${label} must compare package.json .version to VERSION`)
+    assert.match(stepScript, /"\$\{lock_version\}" != "\$\{VERSION\}"/, `${label} must compare package-lock.json .version to VERSION`)
+    assert.match(
+      stepScript,
+      /"\$\{lock_root_version\}" != "\$\{VERSION\}"/,
+      `${label} must compare package-lock.json .packages[""].version to VERSION`,
+    )
+    assert.match(stepScript, /npm version \$\{VERSION\}/, `${label} must guide maintainers to run npm version`)
+  }
+})

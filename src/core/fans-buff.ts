@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { makeHeaders, withHttpTimeout } from './api'
+import { mapWithConcurrency } from './async'
 import { errorMessage } from './errors'
 import type { Logger } from './types'
 import { asRecord, readFiniteNumber } from './value-coercion'
@@ -17,36 +18,31 @@ export async function fetchRoomGainMultipliers(
   roomIds: number[],
   log?: Logger,
 ): Promise<Record<string, number>> {
-  const queue = Array.from(new Set(roomIds.filter(roomId => Number.isInteger(roomId) && roomId > 0)))
+  const validRoomIds = Array.from(new Set(roomIds.filter(roomId => Number.isInteger(roomId) && roomId > 0)))
   const multipliers: Record<string, number> = {}
 
-  const worker = async () => {
-    while (queue.length > 0) {
-      const roomId = queue.shift()!
-      try {
-        const { data } = await axios.get(ROOM_BUFF_INFO_URL, withHttpTimeout({
-          params: { rid: roomId },
-          headers: makeHeaders(cookie),
-        }))
-        const errorCode = readFiniteNumber(asRecord(data)?.error)
-        if (errorCode !== undefined && errorCode !== 0) {
-          throw new Error(`接口返回错误码 ${errorCode}`)
-        }
-        const payload = asRecord(asRecord(data)?.data)
-        if (!payload) {
-          throw new Error('返回数据格式异常')
-        }
-        const fab = readFiniteNumber(payload.fab)
-        const multiplier = fab !== undefined && fab > 0 ? fab / 100 : 1
-        multipliers[String(roomId)] = multiplier
-        log?.(`房间${roomId}亲密度倍率: fab=${fab ?? '-'}, flb=${readFiniteNumber(payload.flb) ?? '-'}`)
-      } catch (error) {
-        log?.(`读取房间${roomId}亲密度倍率失败，本次跳过该房间: ${errorMessage(error)}`)
+  await mapWithConcurrency(validRoomIds, DEFAULT_CONCURRENCY, async (roomId) => {
+    try {
+      const { data } = await axios.get(ROOM_BUFF_INFO_URL, withHttpTimeout({
+        params: { rid: roomId },
+        headers: makeHeaders(cookie),
+      }))
+      const errorCode = readFiniteNumber(asRecord(data)?.error)
+      if (errorCode !== undefined && errorCode !== 0) {
+        throw new Error(`接口返回错误码 ${errorCode}`)
       }
+      const payload = asRecord(asRecord(data)?.data)
+      if (!payload) {
+        throw new Error('返回数据格式异常')
+      }
+      const fab = readFiniteNumber(payload.fab)
+      const multiplier = fab !== undefined && fab > 0 ? fab / 100 : 1
+      multipliers[String(roomId)] = multiplier
+      log?.(`房间${roomId}亲密度倍率: fab=${fab ?? '-'}, flb=${readFiniteNumber(payload.flb) ?? '-'}`)
+    } catch (error) {
+      log?.(`读取房间${roomId}亲密度倍率失败，本次跳过该房间: ${errorMessage(error)}`)
     }
-  }
+  })
 
-  const workerCount = Math.min(DEFAULT_CONCURRENCY, queue.length)
-  await Promise.all(Array.from({ length: workerCount }, worker))
   return multipliers
 }

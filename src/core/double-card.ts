@@ -1,9 +1,7 @@
 import axios from 'axios'
-import { withHttpTimeout } from './api'
+import { makeHeaders, withHttpTimeout } from './api'
 import { errorMessage } from './errors'
 import type { DoubleCardInfo } from './types'
-
-const USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/115.0.0.0 Safari/537.36 Edg/115.0.1901.188'
 
 interface DoubleCardApiItem {
   expireTime?: unknown
@@ -26,12 +24,7 @@ export async function checkDoubleCard(roomId: number, cookie: string): Promise<D
     const { data } = await axios.get(
       `https://www.douyu.com/japi/interact/cdn/pocket/effective?rid=${roomId}`,
       withHttpTimeout({
-        headers: {
-          'Cookie': cookie,
-          'User-Agent': USER_AGENT,
-          'Referer': 'https://www.douyu.com/',
-          'Origin': '*',
-        },
+        headers: makeHeaders(cookie),
       }),
     )
     if (data.error === 0 && data.data?.list?.length > 0) {

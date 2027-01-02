@@ -79,7 +79,7 @@ test('core modules pass 10000ms timeout for standard Douyu APIs and 15000ms for 
   const observedTimeouts = []
   const axiosMock = {
     get: async (url, config) => {
-      observedTimeouts.push({ method: 'get', url, timeout: config?.timeout })
+      observedTimeouts.push({ method: 'get', url, timeout: config?.timeout, headers: config?.headers })
       if (url.includes('getFansBadgeList')) {
         return {
           data: '<table class="fans-badge-list"><tr><th>h</th></tr></table>',
@@ -154,6 +154,11 @@ test('core modules pass 10000ms timeout for standard Douyu APIs and 15000ms for 
   for (const call of observedTimeouts.slice(0, standardCallsCount)) {
     assert.equal(call.timeout, 10000, `expected 10000ms timeout for ${call.method} ${call.url}`)
   }
+
+  const doubleCardCall = observedTimeouts.find(call => call.url.includes('pocket/effective'))
+  assert.ok(doubleCardCall, 'expected checkDoubleCard request to be recorded')
+  assert.equal(doubleCardCall.timeout, 10000)
+  assert.deepEqual(doubleCardCall.headers, api.makeHeaders('acf_uid=1'))
 
   await passport.generateDouyuPassportQrChallenge(Date.now(), '')
   await passport.pollDouyuPassportQrAuth('qr1', '')

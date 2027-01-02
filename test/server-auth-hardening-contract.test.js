@@ -547,3 +547,195 @@ test('POST /api/auth/password does not throttle validation errors but still thro
     cleanup()
   }
 })
+
+test('concurrent POST /api/auth/login and POST /api/auth/password requests cannot bypass the 5-attempt throttle', async () => {
+  const { store, cleanup } = createTempPasswordStore('initial-pass-123')
+  try {
+    // Persist an auth.json scrypt hash so verify() and change() execute asynchronous crypto.scrypt
+    const validPassword = 'scrypt-password-456'
+    const rotated = await store.change('initial-pass-123', validPassword)
+    assert.deepEqual(rotated, { ok: true })
+
+    const app = createServer(createAuthTestContext(store), { trustProxy: 1 })
+    await withServer(app, async (baseUrl) => {
+      // 1) 20 parallel POST /api/auth/login requests (19 wrong + 1 valid) from one IP
+      const loginStatuses = await Promise.all(Array.from({ length: 20 }, (_, i) => {
+        const password = i === 19 ? validPassword : `wrong-attempt-${i}`
+        return fetch(`${baseUrl}/api/auth/login`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Forwarded-For': '198.51.100.10',
+          },
+          body: JSON.stringify({ password }),
+        }).then(res => res.status)
+      }))
+      const loginEvaluated = loginStatuses.filter(s => s === 200 || s === 400).length
+      const loginThrottled = loginStatuses.filter(s => s === 429).length
+      assert.equal(loginEvaluated + loginThrottled, 20)
+      assert.ok(loginEvaluated <= 5, `expected at most 5 evaluated login attempts, got ${loginEvaluated}`)
+      assert.ok(loginThrottled >= 15, `expected at least 15 throttled login attempts, got ${loginThrottled}`)
+
+      // 2) Authenticate from a clean IP, then fire 20 parallel POST /api/auth/password requests
+      const authLogin = await requestJson(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Forwarded-For': '198.51.100.20',
+        },
+        body: JSON.stringify({ password: validPassword }),
+      })
+      assert.equal(authLogin.response.status, 200)
+      const sessionCookie = authLogin.response.headers.get('set-cookie').split(';')[0]
+
+      const passwordStatuses = await Promise.all(Array.from({ length: 20 }, (_, i) => {
+        const currentPassword = i === 19 ? validPassword : `wrong-current-${i}`
+        return fetch(`${baseUrl}/api/auth/password`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Cookie': sessionCookie,
+            'X-Forwarded-For': '198.51.100.20',
+          },
+          body: JSON.stringify({
+            currentPassword,
+            newPassword: `next-password-${i}-789`,
+          }),
+        }).then(res => res.status)
+      }))
+      const passwordEvaluated = passwordStatuses.filter(s => s === 200 || s === 400).length
+      const passwordThrottled = passwordStatuses.filter(s => s === 429).length
+      assert.equal(passwordEvaluated + passwordThrottled, 20)
+      assert.ok(passwordEvaluated <= 5, `expected at most 5 evaluated password changes, got ${passwordEvaluated}`)
+      assert.ok(passwordThrottled >= 15, `expected at least 15 throttled password changes, got ${passwordThrottled}`)
+    })
+  } finally {
+    cleanup()
+  }
+})
+
+test('in-flight throttle slots are released on errors and protected from LRU eviction while active', async () => {
+  let rejectNextVerify = false
+  const pendingVerifications = []
+  const fakePasswordStore = {
+    async verify(password) {
+      if (rejectNextVerify) {
+        rejectNextVerify = false
+        throw new Error('simulated scrypt failure')
+      }
+      if (password === 'hold-slot') {
+        return await new Promise((resolve) => {
+          pendingVerifications.push(resolve)
+        })
+      }
+      return password === 'valid-pass'
+    },
+    async change() {
+      return { ok: true }
+    },
+    info() {
+      return { source: 'file' }
+    },
+    hint() {
+      return ''
+    },
+    async setHint() {
+      return { ok: true, hint: '' }
+    },
+  }
+
+  const app = express()
+  app.set('trust proxy', 1)
+  app.use(express.json())
+  const auth = createAuthHandlers(createAuthTestContext(fakePasswordStore), {
+    maxLoginFailureEntries: 2,
+  })
+  auth.registerAuthRoutes(app)
+  app.use((err, _req, res, _next) => {
+    res.status(500).json({ error: err.message })
+  })
+
+  await withServer(app, async (baseUrl) => {
+    // 1) Thrown error during verify() must release its slot in finally and not leak an entry
+    for (let i = 0; i < 6; i += 1) {
+      rejectNextVerify = true
+      const errRes = await requestJson(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Forwarded-For': '198.51.100.30',
+        },
+        body: JSON.stringify({ password: 'any-password' }),
+      })
+      assert.equal(errRes.response.status, 500)
+    }
+    assert.equal(auth.getStats().loginFailureCount, 0)
+
+    const okAfterErrors = await requestJson(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Forwarded-For': '198.51.100.30',
+      },
+      body: JSON.stringify({ password: 'valid-pass' }),
+    })
+    assert.equal(okAfterErrors.response.status, 200)
+    assert.equal(auth.getStats().loginFailureCount, 0)
+
+    // 2) Active in-flight entry must not be evicted when other IPs hit maxLoginFailureEntries
+    const heldRequests = Array.from({ length: 5 }, () => fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Forwarded-For': '198.51.100.40',
+      },
+      body: JSON.stringify({ password: 'hold-slot' }),
+    }))
+
+    while (pendingVerifications.length < 5) {
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+
+    // Two other IPs fail while 198.51.100.40 has 5 in-flight slots (cap is 2)
+    for (const ip of ['198.51.100.41', '198.51.100.42']) {
+      const otherFail = await requestJson(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Forwarded-For': ip,
+        },
+        body: JSON.stringify({ password: 'wrong' }),
+      })
+      assert.equal(otherFail.response.status, 400)
+    }
+
+    // 6th request from 198.51.100.40 must still be throttled because its active entry was not evicted
+    const throttledWhileHeld = await requestJson(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Forwarded-For': '198.51.100.40',
+      },
+      body: JSON.stringify({ password: 'valid-pass' }),
+    })
+    assert.equal(throttledWhileHeld.response.status, 429)
+
+    // Release all 5 held requests as failures -> entry becomes locked, and cap is respected
+    while (pendingVerifications.length > 0) {
+      pendingVerifications.shift()(false)
+    }
+    const heldResponses = await Promise.all(heldRequests)
+    assert.deepEqual(heldResponses.map(res => res.status), [400, 400, 400, 400, 400])
+    assert.ok(auth.getStats().loginFailureCount <= 2)
+
+    const lockedAfterRelease = await requestJson(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Forwarded-For': '198.51.100.40',
+      },
+      body: JSON.stringify({ password: 'valid-pass' }),
+    })
+    assert.equal(lockedAfterRelease.response.status, 429)
+  })
+})

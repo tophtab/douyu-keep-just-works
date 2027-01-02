@@ -75,11 +75,20 @@ const LOGIN_LOCK_MS = 60 * 1000
 
 interface LoginFailureEntry {
   count: number
+  inFlight: number
   firstAt: number
   lockedUntil: number
 }
 
+interface LoginAttemptReservation {
+  key: string
+  entry: LoginFailureEntry
+}
+
 function isLoginFailureEntryExpired(entry: LoginFailureEntry, currentNow: number): boolean {
+  if (entry.inFlight > 0) {
+    return false
+  }
   if (entry.lockedUntil > currentNow) {
     return false
   }
@@ -89,13 +98,21 @@ function isLoginFailureEntryExpired(entry: LoginFailureEntry, currentNow: number
   return currentNow - entry.firstAt > LOGIN_FAIL_WINDOW_MS
 }
 
-function evictOldestEntries<K, V>(map: Map<K, V>, maxSize: number): void {
-  while (map.size >= maxSize) {
-    const oldestKey = map.keys().next().value
-    if (oldestKey === undefined) {
+function evictOldestEntries<K, V>(
+  map: Map<K, V>,
+  maxSize: number,
+  canEvict: (value: V) => boolean = () => true,
+): void {
+  if (map.size < maxSize) {
+    return
+  }
+  for (const [key, value] of map.entries()) {
+    if (map.size < maxSize) {
       break
     }
-    map.delete(oldestKey)
+    if (canEvict(value)) {
+      map.delete(key)
+    }
   }
 }
 
@@ -182,44 +199,92 @@ export function createAuthHandlers(ctx: AppContext, options: AuthHandlerOptions 
     return req.ip || req.socket?.remoteAddress || 'unknown'
   }
 
-  function checkLoginThrottle(req: express.Request): string | null {
+  function acquireLoginAttempt(req: express.Request): { ok: true, reservation: LoginAttemptReservation } | { ok: false, error: string } {
     const currentNow = now()
     cleanupExpiredLoginFailures(currentNow)
     const key = clientKey(req)
-    const entry = loginFailures.get(key)
-    if (!entry) {
-      return null
+    const existing = loginFailures.get(key)
+    if (existing) {
+      if (existing.lockedUntil > currentNow) {
+        const seconds = Math.ceil((existing.lockedUntil - currentNow) / 1000)
+        return { ok: false, error: `密码错误次数过多，请 ${seconds} 秒后再试` }
+      }
+      if (existing.count > 0 && currentNow - existing.firstAt > LOGIN_FAIL_WINDOW_MS) {
+        existing.count = 0
+        existing.firstAt = currentNow
+      }
+      if (existing.count + existing.inFlight >= LOGIN_FAIL_LIMIT) {
+        return { ok: false, error: '密码错误次数过多，请稍后再试' }
+      }
+      existing.inFlight += 1
+      // 刷新插入顺序，避免活跃 IP 先于旧条目被淘汰
+      loginFailures.delete(key)
+      loginFailures.set(key, existing)
+      return { ok: true, reservation: { key, entry: existing } }
     }
-    if (entry.lockedUntil > currentNow) {
-      const seconds = Math.ceil((entry.lockedUntil - currentNow) / 1000)
-      return `密码错误次数过多，请 ${seconds} 秒后再试`
+
+    evictOldestEntries(loginFailures, maxLoginFailureEntries, item => item.inFlight === 0)
+    const entry: LoginFailureEntry = {
+      count: 0,
+      inFlight: 1,
+      firstAt: currentNow,
+      lockedUntil: 0,
     }
-    return null
+    loginFailures.set(key, entry)
+    return { ok: true, reservation: { key, entry } }
   }
 
-  function recordLoginFailure(req: express.Request): void {
+  function recordLoginFailure(reservation: LoginAttemptReservation): void {
     const currentNow = now()
+    const { key, entry } = reservation
+    if (entry.lockedUntil <= currentNow) {
+      if (entry.count > 0 && currentNow - entry.firstAt > LOGIN_FAIL_WINDOW_MS) {
+        entry.count = 0
+      }
+      if (entry.count === 0) {
+        entry.firstAt = currentNow
+      }
+      entry.count += 1
+      if (entry.count >= LOGIN_FAIL_LIMIT) {
+        entry.lockedUntil = currentNow + LOGIN_LOCK_MS
+        entry.count = 0
+        entry.firstAt = currentNow
+      }
+    }
     cleanupExpiredLoginFailures(currentNow)
-    const key = clientKey(req)
-    const entry = loginFailures.get(key)
-    if (!entry) {
-      evictOldestEntries(loginFailures, maxLoginFailureEntries)
-      loginFailures.set(key, { count: 1, firstAt: currentNow, lockedUntil: 0 })
+    if (loginFailures.get(key) === entry) {
+      // 刷新插入顺序，避免活跃攻击者 IP 先于旧条目被淘汰
+      loginFailures.delete(key)
+      loginFailures.set(key, entry)
+    }
+  }
+
+  function clearLoginFailures(reservation: LoginAttemptReservation): void {
+    const currentNow = now()
+    const { key, entry } = reservation
+    if (entry.lockedUntil > currentNow) {
       return
     }
-    entry.count += 1
-    if (entry.count >= LOGIN_FAIL_LIMIT) {
-      entry.lockedUntil = currentNow + LOGIN_LOCK_MS
-      entry.count = 0
-      entry.firstAt = currentNow
+    entry.count = 0
+    if (entry.inFlight === 0 && loginFailures.get(key) === entry) {
+      loginFailures.delete(key)
     }
-    // 刷新插入顺序，避免活跃攻击者 IP 先于旧条目被淘汰
-    loginFailures.delete(key)
-    loginFailures.set(key, entry)
   }
 
-  function clearLoginFailures(req: express.Request): void {
-    loginFailures.delete(clientKey(req))
+  function releaseLoginAttempt(reservation: LoginAttemptReservation): void {
+    const { key, entry } = reservation
+    entry.inFlight = Math.max(0, entry.inFlight - 1)
+    const currentNow = now()
+    if (loginFailures.get(key) !== entry) {
+      return
+    }
+    if (isLoginFailureEntryExpired(entry, currentNow)) {
+      loginFailures.delete(key)
+      return
+    }
+    if (loginFailures.size > maxLoginFailureEntries) {
+      evictOldestEntries(loginFailures, maxLoginFailureEntries + 1, item => item.inFlight === 0)
+    }
   }
 
   function registerAuthRoutes(app: express.Express): void {
@@ -233,19 +298,23 @@ export function createAuthHandlers(ctx: AppContext, options: AuthHandlerOptions 
         return res.status(400).json({ error: '请输入密码' })
       }
 
-      const throttled = checkLoginThrottle(req)
-      if (throttled) {
-        return res.status(429).json({ error: throttled })
+      const attempt = acquireLoginAttempt(req)
+      if (!attempt.ok) {
+        return res.status(429).json({ error: attempt.error })
       }
 
-      if (!(await ctx.passwordStore.verify(password))) {
-        recordLoginFailure(req)
-        return res.status(400).json({ error: '密码错误' })
-      }
+      try {
+        if (!(await ctx.passwordStore.verify(password))) {
+          recordLoginFailure(attempt.reservation)
+          return res.status(400).json({ error: '密码错误' })
+        }
 
-      clearLoginFailures(req)
-      issueSession(req, res)
-      res.json({ ok: true })
+        clearLoginFailures(attempt.reservation)
+        issueSession(req, res)
+        res.json({ ok: true })
+      } finally {
+        releaseLoginAttempt(attempt.reservation)
+      }
     })
 
     app.post('/api/auth/logout', (req, res) => {
@@ -291,24 +360,28 @@ export function createAuthHandlers(ctx: AppContext, options: AuthHandlerOptions 
         return res.status(400).json({ error: '请填写当前密码和新密码' })
       }
 
-      const throttled = checkLoginThrottle(req)
-      if (throttled) {
-        return res.status(429).json({ error: throttled })
+      const attempt = acquireLoginAttempt(req)
+      if (!attempt.ok) {
+        return res.status(429).json({ error: attempt.error })
       }
 
-      const result = await ctx.passwordStore.change(currentPassword, newPassword)
-      if (!result.ok) {
-        if (result.code === 'INVALID_CURRENT_PASSWORD') {
-          recordLoginFailure(req)
+      try {
+        const result = await ctx.passwordStore.change(currentPassword, newPassword)
+        if (!result.ok) {
+          if (result.code === 'INVALID_CURRENT_PASSWORD') {
+            recordLoginFailure(attempt.reservation)
+          }
+          return res.status(400).json({ error: result.error || '修改失败' })
         }
-        return res.status(400).json({ error: result.error || '修改失败' })
-      }
 
-      clearLoginFailures(req)
-      // 改密后所有旧会话失效，给当前请求换一个新会话，避免自己被踢下线
-      sessions.clear()
-      issueSession(req, res)
-      res.json({ ok: true, info: ctx.passwordStore.info() })
+        clearLoginFailures(attempt.reservation)
+        // 改密后所有旧会话失效，给当前请求换一个新会话，避免自己被踢下线
+        sessions.clear()
+        issueSession(req, res)
+        res.json({ ok: true, info: ctx.passwordStore.info() })
+      } finally {
+        releaseLoginAttempt(attempt.reservation)
+      }
     })
   }
 

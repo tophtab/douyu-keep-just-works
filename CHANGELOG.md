@@ -5,6 +5,19 @@ All notable changes to this project are documented here.
 This project follows a simple Keep a Changelog-style format and uses semantic
 version numbers. Docker release tags use the full version, such as `2.1.0`.
 
+## 3.15.2 - 2027-01-02
+
+### 变更
+
+- 性能优化：Docker 服务端新增基于 zlib 的响应压缩与 `/assets` 静态资源 immutable 缓存；WebUI 启动图标由约 233 KB 压缩至约 5.5 KB；送礼任务按并发 4 预取多房间 DID，减少串行等待。
+- 缓存与加载：保存任务配置时按任务类型精确失效后端缓存，不再清空无关状态；WebUI 保存任务后直接复用返回结果刷新状态，跳过已加载页面的冗余重拉。
+- 清理服务端路由、WebUI 与 `src/core` 重复逻辑，统一异步文件工具、Passport 辅助函数与推送兜底逻辑；迁移弃用 API 并对齐 Node 24 / ES2024 配置，移除死代码、未使用导出与 CSS 规则。
+
+### 修复
+
+- 登录限流在异步密码校验前同步预留名额，避免并发请求绕过失败次数限制。
+- 鱼吧关注列表分页增加页数上限、无新增及游标非递增终止保护，避免异常分页响应导致死循环。
+
 ## 3.15.1 - 2026-12-31
 
 ### 变更

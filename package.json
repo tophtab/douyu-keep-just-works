@@ -18,7 +18,9 @@
     "test:contracts": "node --test test/*.test.js",
     "test": "npm run test:contracts && npm run build:docker",
     "build": "npm run build:docker",
-    "build:webui": "npm run type-check:webui && vite build",
+    "build:webui:bundle": "vite build",
+    "build:webui": "npm run type-check:webui && npm run build:webui:bundle",
+    "build:docker:emit": "rm -rf build/docker && npm run build:webui:bundle && tsc -p tsconfig.docker.json",
     "build:docker": "rm -rf build/docker && npm run build:webui && tsc -p tsconfig.docker.json",
     "start": "node build/docker/docker/index.js"
   },

@@ -131,29 +131,53 @@ function normalizeDoubleCardAllocation(config: UnknownRecord | undefined, defaul
   return { allocationMode, roomAllocations: weighted.roomAllocations }
 }
 
+function buildFixedRoomAllocationsForFans(
+  fans: Fans[],
+  existingRoomAllocations?: DoubleCardAllocationConfig['roomAllocations'],
+): FixedAllocationConfig['roomAllocations'] {
+  const roomAllocations: FixedAllocationConfig['roomAllocations'] = {}
+  for (const fan of fans) {
+    const roomId = String(fan.roomId)
+    const configured = existingRoomAllocations?.[roomId]
+    roomAllocations[roomId] = {
+      count: configured && 'count' in configured ? (configured.count ?? 1) : 1,
+    }
+  }
+  return roomAllocations
+}
+
+function buildWeightedRoomAllocationsForFans(
+  fans: Fans[],
+  existingRoomAllocations?: DoubleCardAllocationConfig['roomAllocations'],
+  resolveMissingWeight?: (index: number) => number,
+): WeightedAllocationConfig['roomAllocations'] {
+  const roomAllocations: WeightedAllocationConfig['roomAllocations'] = {}
+  fans.forEach((fan, index) => {
+    const roomId = String(fan.roomId)
+    const configured = existingRoomAllocations?.[roomId]
+    const fallbackWeight = resolveMissingWeight?.(index) ?? 1
+    roomAllocations[roomId] = {
+      weight: configured && 'weight' in configured ? (configured.weight ?? fallbackWeight) : fallbackWeight,
+    }
+  })
+  return roomAllocations
+}
+
 function createAllocationForFans(config: JobConfig | undefined, fans: Fans[], defaults: FanBackedTaskDefaults): GiftAllocationConfig {
   const allocationMode = config?.allocationMode || defaults.allocationMode
   if (allocationMode === 'fixed') {
-    const roomAllocations: FixedAllocationConfig['roomAllocations'] = {}
-    for (const fan of fans) {
-      roomAllocations[String(fan.roomId)] = {
-        count: config?.allocationMode === 'fixed'
-          ? config.roomAllocations[String(fan.roomId)]?.count ?? 1
-          : 1,
-      }
+    const existingRoomAllocations = config?.allocationMode === 'fixed' ? config.roomAllocations : undefined
+    return {
+      allocationMode,
+      roomAllocations: buildFixedRoomAllocationsForFans(fans, existingRoomAllocations),
     }
-    return { allocationMode, roomAllocations }
   }
 
-  const roomAllocations: WeightedAllocationConfig['roomAllocations'] = {}
-  fans.forEach((fan, index) => {
-    roomAllocations[String(fan.roomId)] = {
-      weight: config?.allocationMode === 'weighted'
-        ? config.roomAllocations[String(fan.roomId)]?.weight ?? (defaults.resolveMissingWeight?.(index) ?? 1)
-        : (defaults.resolveMissingWeight?.(index) ?? 1),
-    }
-  })
-  return { allocationMode, roomAllocations }
+  const existingRoomAllocations = config?.allocationMode === 'weighted' ? config.roomAllocations : undefined
+  return {
+    allocationMode,
+    roomAllocations: buildWeightedRoomAllocationsForFans(fans, existingRoomAllocations, defaults.resolveMissingWeight),
+  }
 }
 
 function createDoubleCardAllocationForFans(
@@ -163,30 +187,18 @@ function createDoubleCardAllocationForFans(
 ): DoubleCardAllocationConfig {
   const allocationMode = config?.allocationMode || defaults.allocationMode
   if (allocationMode === 'fixed') {
-    const roomAllocations: FixedAllocationConfig['roomAllocations'] = {}
-    for (const fan of fans) {
-      const configured = config && config.allocationMode === 'fixed'
-        ? config.roomAllocations[String(fan.roomId)]
-        : undefined
-      roomAllocations[String(fan.roomId)] = {
-        count: configured && 'count' in configured ? configured.count : 1,
-      }
+    const existingRoomAllocations = config?.allocationMode === 'fixed' ? config.roomAllocations : undefined
+    return {
+      allocationMode: 'fixed',
+      roomAllocations: buildFixedRoomAllocationsForFans(fans, existingRoomAllocations),
     }
-    return { allocationMode: 'fixed', roomAllocations }
   }
 
-  const roomAllocations: WeightedAllocationConfig['roomAllocations'] = {}
-  fans.forEach((fan, index) => {
-    const configured = config && config.allocationMode !== 'fixed'
-      ? config.roomAllocations[String(fan.roomId)]
-      : undefined
-    roomAllocations[String(fan.roomId)] = {
-      weight: configured && 'weight' in configured
-        ? configured.weight
-        : (defaults.resolveMissingWeight?.(index) ?? 1),
-    }
-  })
-  return { allocationMode: allocationMode === 'weighted' ? 'weighted' : 'weighted_multiplier', roomAllocations }
+  const existingRoomAllocations = config && config.allocationMode !== 'fixed' ? config.roomAllocations : undefined
+  return {
+    allocationMode: allocationMode === 'weighted' ? 'weighted' : 'weighted_multiplier',
+    roomAllocations: buildWeightedRoomAllocationsForFans(fans, existingRoomAllocations, defaults.resolveMissingWeight),
+  }
 }
 
 function normalizeFanBackedTaskConfig(rawConfig: unknown, defaults: FanBackedTaskDefaults): JobConfig {

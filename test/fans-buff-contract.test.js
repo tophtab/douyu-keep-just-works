@@ -67,3 +67,18 @@ test('fetchRoomGainMultipliers keeps concurrency at four and dedupes room ids', 
   assert.deepEqual(requested.sort((a, b) => a - b), [1, 2, 3, 4, 5, 6, 7, 8, 9])
   assert.equal(maxInFlight, 4)
 })
+
+test('fetchRoomGainMultipliers returns empty object without requesting when roomIds are empty or all invalid', async () => {
+  let requestCount = 0
+  axiosHandler = async () => {
+    requestCount += 1
+    return { data: { data: { fab: 100, flb: 100 } } }
+  }
+
+  assert.deepEqual(await BUFF.fetchRoomGainMultipliers('cookie', []), {})
+  assert.deepEqual(
+    await BUFF.fetchRoomGainMultipliers('cookie', [0, -1, -100, 1.5, Number.NaN, Number.POSITIVE_INFINITY]),
+    {},
+  )
+  assert.equal(requestCount, 0)
+})

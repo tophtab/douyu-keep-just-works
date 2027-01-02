@@ -557,3 +557,134 @@ test('Double card accepts weighted_multiplier and keeps configured weights', () 
   assert.equal(reconciled.allocationMode, 'weighted_multiplier')
   assert.deepEqual(reconciled.roomAllocations, { 100: { weight: 4 }, 200: { weight: 1 } })
 })
+
+test('Fan-backed allocation reconciliation preserves explicit zero values, handles mode switches, and supports empty fans', () => {
+  const {
+    reconcileDoubleCardConfig,
+    reconcileExpiringGiftConfig,
+  } = loadTypeScriptModule('src/core/config-normalization.ts')
+
+  const fans = [
+    createFan(100, 'first-room'),
+    createFan(200, 'second-room'),
+    createFan(300, 'third-room'),
+  ]
+
+  // Fixed mode preserves explicit 0 and -1 counts while defaulting new rooms to 1
+  const fixedReconciled = reconcileDockerConfig({
+    ...createDefaultRawDockerConfig(),
+    keepalive: {
+      enabled: true,
+      cron: DEFAULT_KEEPALIVE_CRON,
+      allocationMode: 'fixed',
+      roomAllocations: {
+        100: { count: 0 },
+        200: { count: -1 },
+      },
+    },
+    doubleCard: {
+      enabled: true,
+      cron: DEFAULT_DOUBLE_CARD_CRON,
+      giftScope: DEFAULT_DOUBLE_CARD_GIFT_SCOPE,
+      participatingRoomIds: [100, 200],
+      allocationMode: 'fixed',
+      roomAllocations: {
+        100: { count: 0 },
+        200: { count: 5 },
+      },
+    },
+  }, fans)
+  assert.deepEqual(fixedReconciled.keepalive.roomAllocations, {
+    100: { count: 0 },
+    200: { count: -1 },
+    300: { count: 1 },
+  })
+  assert.deepEqual(fixedReconciled.doubleCard.roomAllocations, {
+    100: { count: 0 },
+    200: { count: 5 },
+    300: { count: 1 },
+  })
+
+  // Weighted and weighted_multiplier modes preserve explicit 0 weights and apply index-based defaults
+  const weightedExpiring = reconcileExpiringGiftConfig({
+    enabled: true,
+    cron: DEFAULT_EXPIRING_GIFT_CRON,
+    thresholdHours: 24,
+    allocationMode: 'weighted',
+    roomAllocations: {
+      100: { weight: 0 },
+      200: { weight: 3 },
+    },
+  }, fans)
+  assert.deepEqual(weightedExpiring.roomAllocations, {
+    100: { weight: 0 },
+    200: { weight: 3 },
+    300: { weight: 0 },
+  })
+
+  const weightedMultiplierDoubleCard = reconcileDoubleCardConfig({
+    enabled: true,
+    cron: DEFAULT_DOUBLE_CARD_CRON,
+    giftScope: DEFAULT_DOUBLE_CARD_GIFT_SCOPE,
+    participatingRoomIds: [100],
+    allocationMode: 'weighted_multiplier',
+    roomAllocations: {
+      100: { weight: 0 },
+      200: { weight: 2 },
+    },
+  }, fans)
+  assert.equal(weightedMultiplierDoubleCard.allocationMode, 'weighted_multiplier')
+  assert.deepEqual(weightedMultiplierDoubleCard.roomAllocations, {
+    100: { weight: 0 },
+    200: { weight: 2 },
+    300: { weight: 1 },
+  })
+
+  // Mode switching does not leak fields from the previous allocation mode
+  const switchedToFixed = reconcileDoubleCardConfig({
+    enabled: true,
+    cron: DEFAULT_DOUBLE_CARD_CRON,
+    giftScope: DEFAULT_DOUBLE_CARD_GIFT_SCOPE,
+    participatingRoomIds: [100],
+    allocationMode: 'fixed',
+    roomAllocations: {
+      100: { weight: 9 },
+    },
+  }, [createFan(100, 'first-room')])
+  assert.deepEqual(switchedToFixed.roomAllocations, { 100: { count: 1 } })
+
+  const switchedToWeighted = reconcileDoubleCardConfig({
+    enabled: true,
+    cron: DEFAULT_DOUBLE_CARD_CRON,
+    giftScope: DEFAULT_DOUBLE_CARD_GIFT_SCOPE,
+    participatingRoomIds: [100],
+    allocationMode: 'weighted',
+    roomAllocations: {
+      100: { count: 9 },
+    },
+  }, [createFan(100, 'first-room')])
+  assert.deepEqual(switchedToWeighted.roomAllocations, { 100: { weight: 1 } })
+
+  // Empty fans list returns empty roomAllocations while preserving allocationMode
+  const emptyFixed = reconcileDoubleCardConfig({
+    enabled: false,
+    cron: DEFAULT_DOUBLE_CARD_CRON,
+    giftScope: DEFAULT_DOUBLE_CARD_GIFT_SCOPE,
+    participatingRoomIds: [100],
+    allocationMode: 'fixed',
+    roomAllocations: { 100: { count: 3 } },
+  }, [])
+  assert.equal(emptyFixed.allocationMode, 'fixed')
+  assert.deepEqual(emptyFixed.roomAllocations, {})
+  assert.deepEqual(emptyFixed.participatingRoomIds, [])
+
+  const emptyWeighted = reconcileExpiringGiftConfig({
+    enabled: false,
+    cron: DEFAULT_EXPIRING_GIFT_CRON,
+    thresholdHours: 24,
+    allocationMode: 'weighted',
+    roomAllocations: { 100: { weight: 5 } },
+  }, [])
+  assert.equal(emptyWeighted.allocationMode, 'weighted')
+  assert.deepEqual(emptyWeighted.roomAllocations, {})
+})

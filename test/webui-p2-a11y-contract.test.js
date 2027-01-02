@@ -230,8 +230,38 @@ test('Data tables expose scrollable region semantics, captions, rowheaders, expl
 
   assert.match(tablesCss, /\.room-link\s*\{[\s\S]*?text-decoration:\s*none/)
   assert.match(tablesCss, /\.table-shell:focus-visible/)
-  assert.match(responsiveCss, /thead\s*\{[\s\S]*?clip:\s*rect\(0,\s*0,\s*0,\s*0\)/)
+  assert.match(responsiveCss, /thead\s*\{[\s\S]*?clip-path:\s*inset\(\s*50%\s*\)/)
   assert.match(responsiveCss, /content:\s*attr\(data-label\)\s*\/\s*""/)
+})
+
+test('WebUI navigation and styles stay free of dead subtitle/skipLazyLoad code and deprecated CSS clip declarations', () => {
+  const navigationSource = readRepoFile('src/docker/webui/navigation.ts')
+  const appShellSource = readRepoFile('src/docker/webui/components/AppShell.vue')
+  const shellCss = readRepoFile('src/docker/webui/styles/shell.css')
+  const tablesCss = readRepoFile('src/docker/webui/styles/tables.css')
+  const responsiveCss = readRepoFile('src/docker/webui/styles/responsive.css')
+
+  for (const [filePath, content] of [
+    ['src/docker/webui/navigation.ts', navigationSource],
+    ['src/docker/webui/components/AppShell.vue', appShellSource],
+    ['src/docker/webui/styles/shell.css', shellCss],
+    ['src/docker/webui/styles/responsive.css', responsiveCss],
+  ]) {
+    assert.doesNotMatch(content, /skipLazyLoad/, `${filePath} must not retain dead skipLazyLoad option`)
+    assert.doesNotMatch(content, /page-subtitle/, `${filePath} must not retain dead page-subtitle code`)
+  }
+  assert.doesNotMatch(navigationSource, /\bsubtitle\??\s*:/, 'navigation.ts must not retain unused subtitle field')
+
+  assert.match(shellCss, /\.field-label\.auth-field-label\s*\{[\s\S]*?clip-path:\s*inset\(\s*50%\s*\)/)
+  assert.match(tablesCss, /\.sr-only\s*\{[\s\S]*?clip-path:\s*inset\(\s*50%\s*\)/)
+
+  for (const [filePath, css] of [
+    ['src/docker/webui/styles/shell.css', shellCss],
+    ['src/docker/webui/styles/tables.css', tablesCss],
+    ['src/docker/webui/styles/responsive.css', responsiveCss],
+  ]) {
+    assert.doesNotMatch(css, /(?:^|[;{\s])clip\s*:/, `${filePath} must not use deprecated CSS clip property`)
+  }
 })
 
 test('Live regions suppress polling chatter and StatusStepList conveys step states without relying on color alone', () => {

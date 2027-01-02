@@ -5,7 +5,6 @@ import { validateCronConfig, validateDoubleCardConfig, validateExpiringGiftConfi
 
 export type TaskType = 'collectGift' | 'keepalive' | 'doubleCard' | 'expiringGift' | 'yubaCheckIn'
 
-export type TaskStatusCacheScope = 'fans' | 'yuba'
 export type TaskConfigUpdateMap = Partial<Record<TaskType, DockerConfig[TaskType] | null | undefined>>
 
 export interface TaskDefinition {
@@ -13,7 +12,6 @@ export interface TaskDefinition {
   label: string
   logCategory: string
   notConfiguredMessage: string
-  configChangeScope?: TaskStatusCacheScope
   requiresFansSync: boolean
   requiresSendRooms: boolean
   getConfig: (config: DockerConfig | null | undefined) => DockerConfig[TaskType] | undefined
@@ -43,7 +41,6 @@ export const TASK_DEFINITIONS: TaskDefinition[] = [
     label: '保活任务',
     logCategory: '保活',
     notConfiguredMessage: '保活任务未配置',
-    configChangeScope: 'fans',
     requiresFansSync: true,
     requiresSendRooms: false,
     getConfig: config => config?.keepalive,
@@ -56,7 +53,6 @@ export const TASK_DEFINITIONS: TaskDefinition[] = [
     label: '双倍任务',
     logCategory: '双倍',
     notConfiguredMessage: '双倍任务未配置',
-    configChangeScope: 'fans',
     requiresFansSync: true,
     requiresSendRooms: false,
     getConfig: config => config?.doubleCard,
@@ -69,7 +65,6 @@ export const TASK_DEFINITIONS: TaskDefinition[] = [
     label: '临期任务',
     logCategory: '临期',
     notConfiguredMessage: '临期任务未配置',
-    configChangeScope: 'fans',
     requiresFansSync: true,
     requiresSendRooms: true,
     getConfig: config => config?.expiringGift,
@@ -85,7 +80,6 @@ export const TASK_DEFINITIONS: TaskDefinition[] = [
     label: '鱼吧签到任务',
     logCategory: '鱼吧',
     notConfiguredMessage: '鱼吧签到任务未配置',
-    configChangeScope: 'yuba',
     requiresFansSync: false,
     requiresSendRooms: false,
     getConfig: config => config?.yubaCheckIn,
@@ -174,10 +168,6 @@ export function hasTaskUpdatePayload(config: TaskConfigUpdateMap): boolean {
 
 export function needsFansSyncForTaskUpdate(config: TaskConfigUpdateMap): boolean {
   return TASK_DEFINITIONS.some(definition => definition.requiresFansSync && config[definition.type] !== undefined)
-}
-
-export function getTaskConfigChangeScope(type: TaskType): TaskStatusCacheScope | undefined {
-  return getTaskDefinition(type).configChangeScope
 }
 
 export function getTaskRoomCount(type: TaskType, config: DockerConfig[TaskType] | undefined): number | undefined {

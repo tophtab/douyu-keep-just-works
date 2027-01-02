@@ -145,7 +145,7 @@ function readInput(event: Event): string {
 /** 中文输入法下容易打出全角逗号，这里统一替换成英文逗号，光标位置保持不变。 */
 function normalizeHourInput(input: HTMLInputElement): string {
   const value = input.value
-  const normalized = value.replace(/，/g, ',')
+  const normalized = value.replaceAll('，', ',')
   if (normalized !== value) {
     const start = input.selectionStart ?? normalized.length
     const end = input.selectionEnd ?? normalized.length

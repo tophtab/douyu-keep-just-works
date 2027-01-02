@@ -2,6 +2,7 @@ import type { Ref } from 'vue'
 import type { WebUiPageTab } from './navigation'
 import { applyManagedFansResponse, loadFansStatus } from './resource-fans'
 import { loadLogs, loadOverview, refreshOverviewSurface } from './resource-state'
+import type { RefreshOverviewSurfaceOptions } from './resource-state'
 import { createPendingTaskCard, createScheduledTaskCard, disableTaskConfig, isHttpUnauthorized, saveTaskConfig, triggerTask } from './task-shared'
 import type { SaveTaskConfigResult, TaskCardCell, TaskRunStatus, TaskStatusCardState, WebUiTaskType } from './task-shared'
 
@@ -52,10 +53,18 @@ export function createOverviewTaskCard(options: ScheduledTaskCardOptions): TaskS
 }
 
 export async function refreshTaskSurface(activeTab: WebUiPageTab, result: SaveTaskConfigResult | null = null): Promise<void> {
-  applyManagedFansResponse(result, { updateFans: isFansBackedTab(activeTab) })
-  await refreshOverviewSurface(activeTab, false, false, {
-    skipConfigReload: Boolean(result?.config),
-  })
+  const fansBacked = isFansBackedTab(activeTab)
+  applyManagedFansResponse(result, { updateFans: fansBacked })
+  const hasSavedConfig = Boolean(result?.config)
+  const options: RefreshOverviewSurfaceOptions = {
+    skipConfigReload: hasSavedConfig,
+  }
+  if (fansBacked) {
+    options.skipLoadedTabReload = Boolean(result?.config && Array.isArray(result.fans))
+  } else if (activeTab === 'yuba') {
+    options.skipLoadedTabReload = hasSavedConfig
+  }
+  await refreshOverviewSurface(activeTab, false, false, options)
 }
 
 export async function saveEnabledTask(options: SaveEnabledTaskOptions): Promise<void> {

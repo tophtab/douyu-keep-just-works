@@ -20,7 +20,7 @@ const DEFAULT_PROBE_TIMEOUT_MS = 10000
 const LOGIN_ERROR_CODES = new Set([51, 207, 4206])
 
 function unescapeDouyuValue(value: string): string {
-  return value.replace(/@S/g, '/').replace(/@A/g, '@')
+  return value.replaceAll('@S', '/').replaceAll('@A', '@')
 }
 
 function readDouyuField(message: string, key: string): string | undefined {

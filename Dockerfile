@@ -2,8 +2,6 @@ FROM node:24-slim AS deps
 
 WORKDIR /app
 
-ENV PUPPETEER_SKIP_DOWNLOAD=true
-
 COPY package.json package-lock.json tsconfig.docker.json tsconfig.webui.json vite.config.ts ./
 RUN npm ci --ignore-scripts --no-audit --no-fund --fetch-retries=5 --fetch-retry-mintimeout=20000 --fetch-retry-maxtimeout=120000
 
@@ -23,7 +21,6 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV TZ=Asia/Shanghai
 ENV WEB_PORT=51417
-ENV PUPPETEER_SKIP_DOWNLOAD=true
 
 COPY --from=production-deps /app/package.json /app/package-lock.json ./
 COPY --from=production-deps /app/node_modules ./node_modules

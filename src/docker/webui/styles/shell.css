@@ -64,7 +64,7 @@
   margin:-1px;
   padding:0;
   overflow:hidden;
-  clip:rect(0,0,0,0);
+  clip-path:inset(50%);
   white-space:nowrap;
   border:0;
 }
@@ -396,12 +396,6 @@ select:focus-visible,
   font-size:30px;
   font-weight:800;
   letter-spacing:.01em;
-}
-.page-subtitle{
-  margin:8px 0 0;
-  color:var(--muted);
-  font-size:13px;
-  line-height:1.75;
 }
 .toolbar{
   display:flex;

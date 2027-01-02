@@ -27,6 +27,7 @@ jobs:
       !github.event.pull_request.draft &&
       github.event.pull_request.auto_merge == null
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       contents: write
       pull-requests: write
@@ -46,6 +47,7 @@ jobs:
     name: Clean Up Merged Stitch Branches
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       contents: write
       pull-requests: read

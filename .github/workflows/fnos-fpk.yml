@@ -28,6 +28,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: fnos-fpk-${{ inputs.release_tag || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   IMAGE_NAME: tophtab/douyu-keep-just-works
   FNPACK_VERSION: '1.2.3'
@@ -38,12 +42,20 @@ jobs:
     if: inputs.release_tag == ''
     name: Validate fnOS package source
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Check out repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Validate package contracts
         run: node --test test/fnos-packaging-contract.test.js
+
+      - name: Lint fnOS shell scripts
+        run: |
+          set -euo pipefail
+
+          bash -n packaging/fnos/cmd/*
+          shellcheck packaging/fnos/cmd/*
 
       - name: Validate package metadata
         run: jq empty packaging/fnos/config/resource packaging/fnos/config/privilege packaging/fnos/app/ui/config
@@ -60,6 +72,7 @@ jobs:
     permissions:
       contents: write
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Check out release tag
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -103,11 +116,30 @@ jobs:
           set -euo pipefail
 
           IMAGE="${IMAGE_NAME}:${VERSION}"
-          docker buildx imagetools inspect --raw "$IMAGE" > "$RUNNER_TEMP/image-index.json"
-          jq -r '.manifests[]?.platform | "\(.os)/\(.architecture)"' \
-            "$RUNNER_TEMP/image-index.json" | sort -u > "$RUNNER_TEMP/image-platforms"
-          grep -qx 'linux/amd64' "$RUNNER_TEMP/image-platforms"
-          grep -qx 'linux/arm64' "$RUNNER_TEMP/image-platforms"
+          max_attempts=5
+          sleep_seconds=10
+          verified=false
+
+          for ((attempt = 1; attempt <= max_attempts; attempt += 1)); do
+            if docker buildx imagetools inspect --raw "$IMAGE" > "$RUNNER_TEMP/image-index.json" \
+              && jq -r '.manifests[]?.platform | "\(.os)/\(.architecture)"' \
+                "$RUNNER_TEMP/image-index.json" | sort -u > "$RUNNER_TEMP/image-platforms" \
+              && grep -qx 'linux/amd64' "$RUNNER_TEMP/image-platforms" \
+              && grep -qx 'linux/arm64' "$RUNNER_TEMP/image-platforms"; then
+              verified=true
+              break
+            fi
+
+            if (( attempt < max_attempts )); then
+              echo "Attempt ${attempt}/${max_attempts}: ${IMAGE} does not yet expose linux/amd64 and linux/arm64; retrying in ${sleep_seconds}s..." >&2
+              sleep "${sleep_seconds}"
+            fi
+          done
+
+          if [[ "${verified}" != "true" ]]; then
+            echo "Failed to verify linux/amd64 and linux/arm64 manifests for ${IMAGE} after ${max_attempts} attempts." >&2
+            exit 1
+          fi
 
       - name: Prepare fnOS package
         id: package
@@ -134,10 +166,12 @@ jobs:
           grep -F "image: ${IMAGE_NAME}:${VERSION}" \
             "$PACKAGE_DIR/app/docker/docker-compose.yaml"
 
-          echo "package_dir=${PACKAGE_DIR}" >> "$GITHUB_OUTPUT"
-          echo "package_name=${PACKAGE_NAME}" >> "$GITHUB_OUTPUT"
-          echo "package_path=${OUTPUT_DIR}/${PACKAGE_NAME}" >> "$GITHUB_OUTPUT"
-          echo "checksum_path=${OUTPUT_DIR}/${PACKAGE_NAME}.sha256" >> "$GITHUB_OUTPUT"
+          {
+            echo "package_dir=${PACKAGE_DIR}"
+            echo "package_name=${PACKAGE_NAME}"
+            echo "package_path=${OUTPUT_DIR}/${PACKAGE_NAME}"
+            echo "checksum_path=${OUTPUT_DIR}/${PACKAGE_NAME}.sha256"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Download verified fnpack
         run: |

@@ -27,8 +27,22 @@ npm test
 ```
 
 `npm test` runs the lightweight contract tests and then `npm run build:docker`,
-including the Vite-built Docker WebUI assets. There is no full automated runtime
-test suite yet.
+including the Vite-built Docker WebUI assets. CI also builds the Docker image
+and runs an offline container smoke test verifying `GET /api/auth/status`,
+`GET /`, the built-in `HEALTHCHECK`, and graceful `SIGTERM` shutdown before
+publishing.
+
+To reproduce the container smoke test locally after building the image:
+
+```bash
+docker build -t douyu-keep-just-works:smoke-local .
+docker run -d --name douyu-smoke-local -p 127.0.0.1:51417:51417 douyu-keep-just-works:smoke-local
+curl -fsS http://127.0.0.1:51417/api/auth/status
+curl -fsSI http://127.0.0.1:51417/
+docker inspect --format '{{.State.Health.Status}}' douyu-smoke-local
+docker kill --signal=SIGTERM douyu-smoke-local && docker wait douyu-smoke-local
+docker rm -f douyu-smoke-local
+```
 
 ## Docker-First Development
 

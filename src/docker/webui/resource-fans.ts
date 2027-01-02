@@ -242,23 +242,13 @@ export async function loadFansStatus(showSuccessToast = false, forceRefresh = fa
         return undefined
       }
       applyFansStatusBase(data)
-      if (data?.complete) {
-        fansStatusLoading.value = false
-        fansStatusDetailsLoading.value = false
-        markResourceLoaded('fansStatus')
-        if (fansStatus.value.length) {
-          markResourceLoaded('fansList')
+      if (!data?.complete) {
+        const details = await requestJson<FansStatusResponse>('/api/fans/status/details')
+        if (!isCurrent()) {
+          return undefined
         }
-        if (showSuccessToast) {
-          showToast('粉丝牌状态已刷新', true)
-        }
-        return true
+        applyFansStatusDetails(details)
       }
-      const details = await requestJson<FansStatusResponse>('/api/fans/status/details')
-      if (!isCurrent()) {
-        return undefined
-      }
-      applyFansStatusDetails(details)
       fansStatusLoading.value = false
       fansStatusDetailsLoading.value = false
       markResourceLoaded('fansStatus')

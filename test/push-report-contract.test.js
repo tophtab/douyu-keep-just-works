@@ -384,6 +384,84 @@ test('POST /api/push-report/channel and POST /api/config enforce push URL valida
   })
 })
 
+test('GET /api/push-report and push action routes handle 200, 502, default error message, and 500 errors', async () => {
+  const { context } = createPushRouteTestContext()
+  let snapshotHandler = context.getPushReportSnapshot
+  let testPushHandler = async () => ({ ok: true })
+  let sendPushHandler = async () => ({ ok: true })
+
+  context.getPushReportSnapshot = () => snapshotHandler()
+  context.sendPushTest = () => testPushHandler()
+  context.sendPushReportNow = () => sendPushHandler()
+
+  await withPushServer(createServer(context), async (baseUrl) => {
+    const cookie = await loginForPushTests(baseUrl)
+    const headers = { 'Content-Type': 'application/json', Cookie: cookie }
+
+    // GET /api/push-report sync throw -> 500
+    snapshotHandler = () => {
+      throw new Error('snapshot sync boom')
+    }
+    const syncErrRes = await fetch(`${baseUrl}/api/push-report`, { headers: { Cookie: cookie } })
+    assert.equal(syncErrRes.status, 500)
+    assert.deepEqual(await syncErrRes.json(), { error: 'snapshot sync boom' })
+
+    // GET /api/push-report async rejection -> 500
+    snapshotHandler = async () => {
+      throw new Error('snapshot async boom')
+    }
+    const asyncErrRes = await fetch(`${baseUrl}/api/push-report`, { headers: { Cookie: cookie } })
+    assert.equal(asyncErrRes.status, 500)
+    assert.deepEqual(await asyncErrRes.json(), { error: 'snapshot async boom' })
+
+    for (const { path, setHandler } of [
+      {
+        path: '/api/push-report/test',
+        setHandler: (fn) => {
+          testPushHandler = fn
+        },
+      },
+      {
+        path: '/api/push-report/send',
+        setHandler: (fn) => {
+          sendPushHandler = fn
+        },
+      },
+    ]) {
+      // 200 ok
+      setHandler(async () => ({ ok: true }))
+      const okRes = await fetch(`${baseUrl}${path}`, { method: 'POST', headers })
+      assert.equal(okRes.status, 200)
+      assert.deepEqual(await okRes.json(), { ok: true })
+
+      // 502 with explicit error message
+      setHandler(async () => ({ ok: false, error: '上游网关超时' }))
+      const failRes = await fetch(`${baseUrl}${path}`, { method: 'POST', headers })
+      assert.equal(failRes.status, 502)
+      assert.deepEqual(await failRes.json(), { error: '上游网关超时' })
+
+      // 502 with undefined / empty error falls back to default message
+      setHandler(async () => ({ ok: false }))
+      const defaultErrRes = await fetch(`${baseUrl}${path}`, { method: 'POST', headers })
+      assert.equal(defaultErrRes.status, 502)
+      assert.deepEqual(await defaultErrRes.json(), { error: '推送失败' })
+
+      setHandler(async () => ({ ok: false, error: '' }))
+      const emptyErrRes = await fetch(`${baseUrl}${path}`, { method: 'POST', headers })
+      assert.equal(emptyErrRes.status, 502)
+      assert.deepEqual(await emptyErrRes.json(), { error: '推送失败' })
+
+      // 500 on uncaught exception
+      setHandler(async () => {
+        throw new Error(`boom on ${path}`)
+      })
+      const uncaughtRes = await fetch(`${baseUrl}${path}`, { method: 'POST', headers })
+      assert.equal(uncaughtRes.status, 500)
+      assert.deepEqual(await uncaughtRes.json(), { error: `boom on ${path}` })
+    }
+  })
+})
+
 test('runtime-notify validates DNS-resolved IPs, disables redirects, and sanitizes upstream errors', async () => {
   const axiosCalls = []
   const dnsLookupCalls = []

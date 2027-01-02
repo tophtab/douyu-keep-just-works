@@ -55,11 +55,14 @@ export function createOverviewTaskCard(options: ScheduledTaskCardOptions): TaskS
 export async function refreshTaskSurface(activeTab: WebUiPageTab, result: SaveTaskConfigResult | null = null): Promise<void> {
   const fansBacked = isFansBackedTab(activeTab)
   applyManagedFansResponse(result, { updateFans: fansBacked })
+  const hasSavedConfig = Boolean(result?.config)
   const options: RefreshOverviewSurfaceOptions = {
-    skipConfigReload: Boolean(result?.config),
+    skipConfigReload: hasSavedConfig,
   }
   if (fansBacked) {
     options.skipLoadedTabReload = Boolean(result?.config && Array.isArray(result.fans))
+  } else if (activeTab === 'yuba') {
+    options.skipLoadedTabReload = hasSavedConfig
   }
   await refreshOverviewSurface(activeTab, false, false, options)
 }

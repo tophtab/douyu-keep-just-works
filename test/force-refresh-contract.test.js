@@ -398,3 +398,127 @@ test('WebUI loadFansStatus forced refresh sends force=1 only on base and omits f
   assert.equal(resourceFans.fansStatusDetailsLoaded.value, true)
   assert.equal(resourceFans.fansStatus.value[0].doubleActive, true)
 })
+
+test('WebUI loadFansStatus complete fast path skips details, resets loading, and respects showSuccessToast', async () => {
+  const requestedUrls = []
+  const toasts = []
+  let nextBaseResponse = {
+    complete: true,
+    statusPhase: 'complete',
+    fans: [{ roomId: 2001, name: '主播B', level: 15, doubleActive: true }],
+    gift: { count: 4, rows: [] },
+  }
+  const createRef = value => ({ value })
+  const resourceFans = loadTypeScriptModule('src/docker/webui/resource-fans.ts', {
+    'vue': { ref: createRef },
+    './resource-config': {
+      getRawConfig: () => ({ loginCookies: { main: 'cookie-val' } }),
+      hasCookieSourceConfigured: () => true,
+      setRawConfig: () => {},
+    },
+    './request': {
+      requestJson: async (url) => {
+        requestedUrls.push(url)
+        return nextBaseResponse
+      },
+    },
+    './task-shared': {
+      getErrorMessage: error => String(error),
+      isHttpUnauthorized: () => false,
+    },
+    './toast': {
+      showToast: (message, ok) => {
+        toasts.push({ message, ok })
+      },
+    },
+  })
+
+  const okWithFans = await resourceFans.loadFansStatus(true, false)
+  assert.equal(okWithFans, true)
+  assert.deepEqual(requestedUrls, ['/api/fans/status/base'])
+  assert.equal(resourceFans.fansStatusLoading.value, false)
+  assert.equal(resourceFans.fansStatusDetailsLoading.value, false)
+  assert.equal(resourceFans.fansStatusLoaded.value, true)
+  assert.equal(resourceFans.fansStatusDetailsLoaded.value, true)
+  assert.deepEqual(toasts, [{ message: '粉丝牌状态已刷新', ok: true }])
+
+  nextBaseResponse = {
+    complete: true,
+    statusPhase: 'complete',
+    fans: [],
+    gift: { count: 0, rows: [] },
+  }
+  const okEmpty = await resourceFans.loadFansStatus(false, false)
+  assert.equal(okEmpty, true)
+  assert.deepEqual(requestedUrls, ['/api/fans/status/base', '/api/fans/status/base'])
+  assert.equal(resourceFans.fansStatus.value.length, 0)
+  assert.equal(resourceFans.fansStatusLoading.value, false)
+  assert.equal(resourceFans.fansStatusDetailsLoading.value, false)
+  assert.equal(toasts.length, 1)
+})
+
+test('WebUI loadFansStatus ignores stale details response when superseded by a newer request', async () => {
+  const toasts = []
+  let resolveStaleDetails
+  const staleDetailsPromise = new Promise((resolve) => {
+    resolveStaleDetails = resolve
+  })
+  let baseCallCount = 0
+  const createRef = value => ({ value })
+  const resourceFans = loadTypeScriptModule('src/docker/webui/resource-fans.ts', {
+    'vue': { ref: createRef },
+    './resource-config': {
+      getRawConfig: () => ({ loginCookies: { main: 'cookie-val' } }),
+      hasCookieSourceConfigured: () => true,
+      setRawConfig: () => {},
+    },
+    './request': {
+      requestJson: async (url) => {
+        if (url.startsWith('/api/fans/status/base')) {
+          baseCallCount += 1
+          if (baseCallCount === 1) {
+            return {
+              complete: false,
+              statusPhase: 'base',
+              fans: [{ roomId: 3001, name: '旧主播', level: 5 }],
+            }
+          }
+          return {
+            complete: true,
+            statusPhase: 'complete',
+            fans: [{ roomId: 3002, name: '新主播', level: 20, doubleActive: true }],
+            gift: { count: 9, rows: [] },
+          }
+        }
+        return await staleDetailsPromise
+      },
+    },
+    './task-shared': {
+      getErrorMessage: error => String(error),
+      isHttpUnauthorized: () => false,
+    },
+    './toast': {
+      showToast: (message, ok) => {
+        toasts.push({ message, ok })
+      },
+    },
+  })
+
+  const firstPromise = resourceFans.loadFansStatus(true, false)
+  await new Promise(resolve => setImmediate(resolve))
+  resourceFans.clearFansCookieBackedData()
+  const secondResult = await resourceFans.loadFansStatus(true, false)
+  assert.equal(secondResult, true)
+  assert.equal(resourceFans.fansStatus.value[0].roomId, 3002)
+
+  resolveStaleDetails({
+    complete: true,
+    statusPhase: 'details',
+    fans: [{ roomId: 3001, name: '旧主播', level: 5, doubleActive: false }],
+    gift: { count: 1, rows: [] },
+  })
+  const firstResult = await firstPromise
+  assert.equal(firstResult, undefined)
+  assert.equal(resourceFans.fansStatus.value[0].roomId, 3002)
+  assert.equal(toasts.length, 1)
+})

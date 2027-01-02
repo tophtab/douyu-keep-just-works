@@ -3,16 +3,10 @@ import type { DockerConfig } from '../core/types'
 import type { DockerConfigUpdate } from './config-store'
 import { validatePushChannelConfig } from './config-validation'
 import { getNextCronRuns, validateCronExpression } from './cron'
+import { hasConfiguredCookieSource, hasLocalPassportCookie } from './runtime-effective-cookies'
 import { sendJsonOk, sendJsonResult } from './server-route-utils'
 import type { AppContext } from './server-types'
 import { getTaskOverviewSummary, hasEnabledTaskConfig, TASK_TYPES, validateTaskConfig } from './task-metadata'
-
-function hasConfiguredCookieSource(config: DockerConfig | null | undefined): boolean {
-  return Boolean(
-    config?.loginCookies.main.trim()
-    || config?.loginCookies.yuba.trim(),
-  )
-}
 
 function summarizeCookieSource(config: DockerConfig | null | undefined): string {
   return hasConfiguredCookieSource(config) ? 'local' : 'none'
@@ -22,7 +16,7 @@ function summarizeConfig(config: DockerConfig | null) {
   return {
     cookieSaved: hasConfiguredCookieSource(config),
     cookieSource: summarizeCookieSource(config),
-    passportConfigured: Boolean(config?.loginCookies.passport.trim()),
+    passportConfigured: hasLocalPassportCookie(config),
     ...getTaskOverviewSummary(config),
   }
 }

@@ -999,7 +999,7 @@ export async function sendDailyReport(
 /** 手动触发任务后即时推送的执行结果卡片 */
 /** 一条日志转 markdown 列表项，管道符要转义否则会被当成表格分隔 */
 function logBullet(line: string): string {
-  return `- ${line.replace(/\|/g, '\\|')}`
+  return `- ${line.replaceAll('|', '\\|')}`
 }
 
 /**

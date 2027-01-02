@@ -9,7 +9,7 @@ export const DOUYU_LOGIN_VK_SECRET = 'r5*^5;}2#${XF[h+;\'./.Q\'1;,-]f\'p['
 export const DANMAKU_LOGIN_REQUIRED_COOKIE_KEYS = ['acf_username', 'acf_ltkid', 'acf_biz', 'acf_stk', 'acf_ct']
 
 export function escapeDouyuValue(value: string): string {
-  return value.replace(/@/g, '@A').replace(/\//g, '@S')
+  return value.replaceAll('@', '@A').replaceAll('/', '@S')
 }
 
 export function encodeDouyuMessage(params: Record<string, string>): string {

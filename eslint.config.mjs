@@ -6,7 +6,6 @@ export default antfu({
     'build/**',
     'dist/**',
     '.github/**',
-    'src/templates/**',
   ],
   rules: {
     curly: ['error', 'all'],

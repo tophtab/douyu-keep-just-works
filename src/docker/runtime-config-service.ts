@@ -4,28 +4,20 @@ import { assertDockerConfigCrons } from './cron'
 import { jsonEquals } from './config-equality'
 import type { StatusCacheScope } from './runtime-cache'
 import type { TaskReloadSummary } from './runtime-scheduler'
-import { getTaskConfig, getTaskConfigChangeScope, hasEnabledTaskConfig, TASK_TYPES } from './task-metadata'
+import { hasEnabledTaskConfig } from './task-metadata'
 
 export type DockerRuntimeConfigApplyReason = 'startup' | 'cookie_saved' | 'tasks_saved' | 'ui_saved' | 'medal_synced'
 
 export interface DockerRuntimeConfigChange {
   cookieSourceChanged: boolean
-  fansTaskConfigChanged: boolean
-  yubaTaskConfigChanged: boolean
 }
 
 export function analyzeDockerRuntimeConfigChange(
   prevConfig: DockerConfig | null,
   nextConfig: DockerConfig,
 ): DockerRuntimeConfigChange {
-  const changedTaskScopes = TASK_TYPES
-    .filter(type => !jsonEquals(getTaskConfig(prevConfig, type) || null, getTaskConfig(nextConfig, type) || null))
-    .map(getTaskConfigChangeScope)
-
   return {
     cookieSourceChanged: !jsonEquals(prevConfig?.loginCookies || null, nextConfig.loginCookies),
-    fansTaskConfigChanged: changedTaskScopes.includes('fans'),
-    yubaTaskConfigChanged: changedTaskScopes.includes('yuba'),
   }
 }
 
@@ -71,14 +63,6 @@ export class DockerRuntimeConfigService {
     if (change.cookieSourceChanged) {
       this.deps.clearFansListCache()
       this.deps.invalidateStatusCaches('all')
-      return
-    }
-
-    if (change.fansTaskConfigChanged) {
-      this.deps.invalidateStatusCaches('fans')
-    }
-    if (change.yubaTaskConfigChanged) {
-      this.deps.invalidateStatusCaches('yuba')
     }
   }
 

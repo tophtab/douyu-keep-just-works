@@ -54,6 +54,7 @@ export interface LogEntry {
 
 export interface RefreshOverviewSurfaceOptions {
   skipConfigReload?: boolean
+  skipLoadedTabReload?: boolean
 }
 
 interface RawLogEntry {
@@ -318,12 +319,19 @@ async function runRefreshOverviewSurface(
   }
 
   const reloads: Array<Promise<unknown>> = [loadOverview()]
+  const skipLoadedTabReload = Boolean(options.skipLoadedTabReload) && !forceRefresh
   if (activeTab === 'overview' || activeTab === 'expiring-gift') {
-    reloads.push(loadFansStatus(false, forceRefresh))
+    if (!skipLoadedTabReload || !fansStatusLoaded.value) {
+      reloads.push(loadFansStatus(false, forceRefresh))
+    }
   } else if (activeTab === 'keepalive' || activeTab === 'double-card') {
-    reloads.push(loadFansList(false, forceRefresh))
+    if (!skipLoadedTabReload || !fansListLoaded.value) {
+      reloads.push(loadFansList(false, forceRefresh))
+    }
   } else if (activeTab === 'yuba') {
-    reloads.push(loadYubaStatus(false, forceRefresh))
+    if (config.yubaCheckIn?.mode === 'followed' && (!skipLoadedTabReload || !yubaStatusLoaded.value)) {
+      reloads.push(loadYubaStatus(false, forceRefresh))
+    }
   } else if (activeTab === 'logs') {
     reloads.push(loadLogs())
   }

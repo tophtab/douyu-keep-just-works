@@ -94,6 +94,7 @@ const fansSync = new DockerRuntimeFansSyncService({
   getConfigPath: () => activeConfigPath,
   resolveCookieForUrlFromConfig: (targetUrl, config) => cookieSource.resolveCookieForUrlFromConfig(targetUrl, config),
   getFansList: async cookie => await runtimeCache.getFansList(cookie),
+  getCachedFansStatusSnapshot: () => runtimeCache.getCachedFansStatusSnapshot(),
   invalidateStatusCaches: scope => runtimeCache.invalidateStatus(scope),
   saveConfig: saveConfigToDiskAsync,
   applyConfig: (config, reason) => applyConfig(config, reason),

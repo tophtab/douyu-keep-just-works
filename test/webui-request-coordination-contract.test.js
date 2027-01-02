@@ -719,3 +719,330 @@ test('collect, keepalive, double, and expiring task pages forward save/disable r
     assert.equal(loadConfigCalls, 1, `${spec.modulePath} disable must fall back to GET /api/config when result is null`)
   }
 })
+
+test('saving or disabling loaded keepalive, double-card, expiring-gift, and yuba tabs only requests /api/overview and falls back when unloaded or response fields are missing', async () => {
+  const savedConfig = {
+    loginCookies: { main: 'm1', yuba: 'y1' },
+    keepalive: { enabled: true, cron: '0 9 * * *', allocationMode: 'weighted', roomAllocations: {} },
+    doubleCard: {
+      enabled: true,
+      cron: '0 10 * * *',
+      giftScope: 'glowStick',
+      participatingRoomIds: [],
+      allocationMode: 'weighted',
+      roomAllocations: {},
+    },
+    expiringGift: {
+      enabled: true,
+      cron: '0 11 * * *',
+      thresholdHours: 24,
+      allocationMode: 'weighted',
+      roomAllocations: {},
+    },
+    yubaCheckIn: {
+      enabled: true,
+      cron: '0 12 * * *',
+      mode: 'followed',
+    },
+  }
+  const savedFans = [{ roomId: 1001, name: 'TestRoom', level: 10, rank: 1, intimacy: '10/20', today: 5 }]
+
+  // 1. Direct refreshOverviewSurface contract for skipLoadedTabReload, unloaded fallback, forceRefresh, and yuba mode guard
+  const calls = []
+  const rawConfig = createRef(savedConfig)
+  const fansStatusLoaded = createRef(true)
+  const fansListLoaded = createRef(true)
+  const yubaStatusLoaded = createRef(true)
+
+  const resourceState = loadTypeScriptModule('src/docker/webui/resource-state.ts', {
+    'vue': { ref: createRef, shallowRef: createRef },
+    './datetime': { formatDate: value => String(value || '') },
+    './resource-fans': {
+      clearFansCookieBackedData: () => {},
+      fansListError: createRef(''),
+      fansListLoaded,
+      fansStatusError: createRef(''),
+      fansStatusLoaded,
+      fansStatusLoading: createRef(false),
+      getManagedFans: () => savedFans,
+      loadFansList: async (_toast, force) => {
+        calls.push(['loadFansList', Boolean(force)])
+        return true
+      },
+      loadFansStatus: async (_toast, force) => {
+        calls.push(['loadFansStatus', Boolean(force)])
+        return true
+      },
+      managedLoading: createRef(false),
+    },
+    './resource-config': {
+      getRawConfig: () => rawConfig.value,
+      hasCookieSourceConfigured: () => true,
+      loadConfig: async () => {
+        calls.push(['loadConfig'])
+      },
+      rawConfig,
+    },
+    './resource-yuba': {
+      clearYubaCookieBackedData: () => {},
+      loadYubaStatus: async (_toast, force) => {
+        calls.push(['loadYubaStatus', Boolean(force)])
+        return true
+      },
+      yubaStatusError: createRef(''),
+      yubaStatusLoaded,
+      yubaStatusLoading: createRef(false),
+    },
+    './request': {
+      requestJson: async (url) => {
+        calls.push(['requestJson', url])
+        return { ready: true }
+      },
+    },
+    './task-shared': {
+      getErrorMessage: error => String(error),
+      isHttpUnauthorized: () => false,
+    },
+    './toast': { showToast: () => {} },
+  })
+
+  // Loaded tabs with skipLoadedTabReload: true -> only GET /api/overview
+  for (const tab of ['expiring-gift', 'keepalive', 'double-card', 'yuba']) {
+    calls.length = 0
+    await resourceState.refreshOverviewSurface(tab, false, false, {
+      skipConfigReload: true,
+      skipLoadedTabReload: true,
+    })
+    assert.deepEqual(
+      calls,
+      [['requestJson', '/api/overview']],
+      `loaded ${tab} tab with skipLoadedTabReload must only request /api/overview`,
+    )
+  }
+
+  // Unloaded tabs with skipLoadedTabReload: true -> backfills missing tab resource
+  fansStatusLoaded.value = false
+  calls.length = 0
+  await resourceState.refreshOverviewSurface('expiring-gift', false, false, {
+    skipConfigReload: true,
+    skipLoadedTabReload: true,
+  })
+  assert.deepEqual(calls, [['requestJson', '/api/overview'], ['loadFansStatus', false]])
+
+  fansListLoaded.value = false
+  calls.length = 0
+  await resourceState.refreshOverviewSurface('keepalive', false, false, {
+    skipConfigReload: true,
+    skipLoadedTabReload: true,
+  })
+  assert.deepEqual(calls, [['requestJson', '/api/overview'], ['loadFansList', false]])
+
+  yubaStatusLoaded.value = false
+  calls.length = 0
+  await resourceState.refreshOverviewSurface('yuba', false, false, {
+    skipConfigReload: true,
+    skipLoadedTabReload: true,
+  })
+  assert.deepEqual(calls, [['requestJson', '/api/overview'], ['loadYubaStatus', false]])
+
+  // Manual forceRefresh overrides skipLoadedTabReload even when loaded
+  fansStatusLoaded.value = true
+  calls.length = 0
+  await resourceState.refreshOverviewSurface('expiring-gift', false, true, {
+    skipConfigReload: true,
+    skipLoadedTabReload: true,
+  })
+  assert.deepEqual(calls, [['requestJson', '/api/overview'], ['loadFansStatus', true]])
+
+  // Yuba non-followed mode never requests loadYubaStatus during refreshOverviewSurface
+  rawConfig.value = {
+    ...savedConfig,
+    yubaCheckIn: { enabled: true, cron: '0 12 * * *', mode: 'custom' },
+  }
+  yubaStatusLoaded.value = false
+  calls.length = 0
+  await resourceState.refreshOverviewSurface('yuba', false, false, { skipConfigReload: true })
+  assert.deepEqual(calls, [['requestJson', '/api/overview']])
+  calls.length = 0
+  await resourceState.refreshOverviewSurface('yuba', false, true, { skipConfigReload: true })
+  assert.deepEqual(calls, [['requestJson', '/api/overview']])
+
+  // 2. End-to-end refreshTaskSurface & yuba save/disable contract (loaded vs missing fans/config fallback)
+  const taskPages = [
+    {
+      modulePath: 'src/docker/webui/keepalive.ts',
+      exportName: 'useKeepaliveTaskPage',
+      enabledKey: 'keepaliveEnabled',
+      saveKey: 'saveKeepaliveConfig',
+      toggleKey: 'handleKeepaliveToggle',
+      fallbackLoader: 'loadFansList',
+    },
+    {
+      modulePath: 'src/docker/webui/double.ts',
+      exportName: 'useDoubleTaskPage',
+      enabledKey: 'doubleEnabled',
+      saveKey: 'saveDoubleConfig',
+      toggleKey: 'handleDoubleToggle',
+      fallbackLoader: 'loadFansList',
+    },
+    {
+      modulePath: 'src/docker/webui/expiring.ts',
+      exportName: 'useExpiringGiftTaskPage',
+      enabledKey: 'expiringEnabled',
+      saveKey: 'saveExpiringGiftConfig',
+      toggleKey: 'handleExpiringToggle',
+      fallbackLoader: 'loadFansStatus',
+    },
+    {
+      modulePath: 'src/docker/webui/yuba.ts',
+      exportName: 'useYubaTaskPage',
+      enabledKey: 'yubaEnabled',
+      saveKey: 'saveYubaConfig',
+      toggleKey: 'handleYubaToggle',
+      fallbackLoader: 'loadYubaStatus',
+    },
+  ]
+
+  for (const spec of taskPages) {
+    let nextSaveResult = { config: savedConfig, fans: savedFans }
+    const pageCalls = []
+    const pageRawConfig = createRef(savedConfig)
+    const pageFansListLoaded = createRef(true)
+    const pageFansStatusLoaded = createRef(true)
+    const pageYubaStatusLoaded = createRef(true)
+    let overviewDeferred = createDeferred()
+
+    const pageModule = loadTypeScriptModule(spec.modulePath, {
+      'vue': {
+        computed: getter => ({ get value() {
+          return getter()
+        } }),
+        ref: createRef,
+        shallowRef: createRef,
+        watch: (_source, cb, opts) => {
+          if (opts?.immediate) {
+            cb()
+          }
+        },
+      },
+      './composables/use-cron-preview': {
+        useCronPreview: () => ({
+          cronPreview: createRef(null),
+          cronPreviewText: createRef(''),
+          ensureCronPreview: async () => {},
+          loadCronPreview: async () => {},
+        }),
+      },
+      './resource-config': {
+        getRawConfig: () => pageRawConfig.value,
+        hasCookieSourceConfigured: () => true,
+        loadConfig: async () => {
+          pageCalls.push('loadConfig')
+        },
+        rawConfig: pageRawConfig,
+        saveConfigPatch: async () => nextSaveResult,
+        setRawConfig: (config) => {
+          pageRawConfig.value = config
+        },
+      },
+      './resource-fans': {
+        applyManagedFansResponse: (result, opts) => {
+          if (result?.config) {
+            pageRawConfig.value = result.config
+          }
+          if (opts?.updateFans && Array.isArray(result?.fans)) {
+            pageFansListLoaded.value = true
+          }
+        },
+        clearFansCookieBackedData: () => {},
+        fansListError: createRef(''),
+        fansListLoaded: pageFansListLoaded,
+        fansStatus: createRef([]),
+        fansStatusDetailsLoading: createRef(false),
+        fansStatusError: createRef(''),
+        fansStatusLoaded: pageFansStatusLoaded,
+        fansStatusLoading: createRef(false),
+        getManagedConfig: () => pageRawConfig.value,
+        getManagedFans: () => savedFans,
+        giftStatus: createRef(null),
+        loadFansList: async () => {
+          pageCalls.push('loadFansList')
+          return true
+        },
+        loadFansStatus: async () => {
+          pageCalls.push('loadFansStatus')
+          return true
+        },
+        managed: createRef({ config: savedConfig, fans: savedFans }),
+        managedLoading: createRef(false),
+      },
+      './resource-yuba': {
+        clearYubaCookieBackedData: () => {},
+        loadYubaStatus: async () => {
+          pageCalls.push('loadYubaStatus')
+          return true
+        },
+        yubaStatus: createRef([]),
+        yubaStatusError: createRef(''),
+        yubaStatusLoaded: pageYubaStatusLoaded,
+        yubaStatusLoading: createRef(false),
+      },
+      './request': {
+        requestJson: async (url) => {
+          pageCalls.push(`GET ${url}`)
+          if (url === '/api/overview') {
+            overviewDeferred.resolve()
+            return { ready: true }
+          }
+          return {}
+        },
+      },
+      './toast': { showToast: () => {} },
+    })
+
+    const page = pageModule[spec.exportName]()
+
+    // Save when loaded -> only GET /api/overview
+    nextSaveResult = { config: savedConfig, fans: savedFans }
+    pageCalls.length = 0
+    overviewDeferred = createDeferred()
+    await page[spec.saveKey]()
+    await overviewDeferred.promise
+    assert.deepEqual(pageCalls, ['GET /api/overview'], `${spec.modulePath} save must only request /api/overview when loaded`)
+
+    // Disable when loaded -> only GET /api/overview
+    pageCalls.length = 0
+    overviewDeferred = createDeferred()
+    page[spec.enabledKey].value = false
+    page[spec.toggleKey]()
+    await overviewDeferred.promise
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(pageCalls, ['GET /api/overview'], `${spec.modulePath} disable must only request /api/overview when loaded`)
+
+    // Missing fans on fans-backed task response -> falls back to reloading fans list/status
+    if (spec.modulePath !== 'src/docker/webui/yuba.ts') {
+      nextSaveResult = { config: savedConfig }
+      pageCalls.length = 0
+      overviewDeferred = createDeferred()
+      await page[spec.saveKey]()
+      await overviewDeferred.promise
+      assert.deepEqual(
+        pageCalls,
+        ['GET /api/overview', spec.fallbackLoader],
+        `${spec.modulePath} must fall back to ${spec.fallbackLoader} when response lacks fans`,
+      )
+    }
+
+    // Missing config -> falls back to loadConfig + tab resource reload
+    nextSaveResult = {}
+    pageCalls.length = 0
+    overviewDeferred = createDeferred()
+    await page[spec.saveKey]()
+    await overviewDeferred.promise
+    assert.deepEqual(
+      pageCalls,
+      ['loadConfig', 'GET /api/overview', spec.fallbackLoader],
+      `${spec.modulePath} must fall back to loadConfig + ${spec.fallbackLoader} when response lacks config`,
+    )
+  }
+})

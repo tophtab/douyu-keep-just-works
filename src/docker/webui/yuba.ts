@@ -65,8 +65,10 @@ async function refreshYubaSurfaces(result: SaveTaskConfigResult | null = null): 
   if (result?.config) {
     setRawConfig(result.config)
   }
+  const hasSavedConfig = Boolean(result?.config)
   await refreshOverviewSurface('yuba', false, false, {
-    skipConfigReload: Boolean(result?.config),
+    skipConfigReload: hasSavedConfig,
+    skipLoadedTabReload: hasSavedConfig,
   })
 }
 

@@ -116,6 +116,10 @@ export class DockerRuntimeCache {
     }
   }
 
+  getCachedFansStatusSnapshot(): FansStatusResponse | null {
+    return getFreshStatusSnapshot(this.fansStatusCache, FANS_STATUS_CACHE_TTL_MS)
+  }
+
   async runAndInvalidateStatus(scope: StatusCacheScope, runTask: () => Promise<void>): Promise<void> {
     try {
       await runTask()

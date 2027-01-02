@@ -152,9 +152,6 @@ onBeforeUnmount(() => {
           <h1 id="page-title" class="page-title">
             {{ activePageMeta.title }}
           </h1>
-          <p v-if="activePageMeta.subtitle" id="page-subtitle" class="page-subtitle">
-            {{ activePageMeta.subtitle }}
-          </p>
         </div>
         <TopToolbar
           :refresh-loading="overviewPage.refreshLoading.value"

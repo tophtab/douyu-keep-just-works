@@ -8,14 +8,12 @@ export type { WebUiPageTab }
 export interface WebUiPageMeta {
   key: WebUiPageTab
   label: string
-  subtitle?: string
   title: string
 }
 
 interface NavigationOptions {
   focus?: boolean
   replacePath?: boolean
-  skipLazyLoad?: boolean
   syncPath?: boolean
 }
 

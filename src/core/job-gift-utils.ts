@@ -76,7 +76,7 @@ export function formatShanghaiTime(value: number): string {
     minute: '2-digit',
     second: '2-digit',
     hour12: false,
-  }).format(new Date(value)).replace(/\//g, '-')
+  }).format(new Date(value)).replaceAll('/', '-')
 }
 
 export interface GiftSendHooks {

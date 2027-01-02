@@ -145,7 +145,7 @@ function readBackpackNumber(value: unknown, fallback = 0): number {
 }
 
 function readFansIntimacyCurrent(value: string): number {
-  const current = value.split('/')[0]?.replace(/,/g, '').trim()
+  const current = value.split('/')[0]?.replaceAll(',', '').trim()
   const parsed = Number(current)
   return Number.isFinite(parsed) ? parsed : 0
 }

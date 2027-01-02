@@ -12,25 +12,49 @@ Requirements:
 - npm
 - Docker, when validating image builds or Compose behavior
 
-Install dependencies:
+Install dependencies (this also runs the `prepare` script to install the local
+`pre-commit` Git hook via `simple-git-hooks` and `lint-staged`; CI and Docker
+builds use `npm ci --ignore-scripts` to skip hook installation):
 
 ```bash
 npm ci
 ```
 
+The repository includes an `.editorconfig` aligned with `@antfu/eslint-config`
+(UTF-8, LF, 2-space indentation, tabs in `Makefile`, preserved trailing spaces
+in `*.md`). When you commit staged changes, the `pre-commit` hook runs strict
+ESLint (`--max-warnings 0`) on staged JS/TS/Vue/config files and runs
+`npm run type-check` whenever TypeScript, Vue, or `tsconfig.*.json` files change.
+
 Run the main quality checks:
 
 ```bash
 npm run lint
+npm run lint:fix
 npm run type-check
 npm test
+npm run audit:prod
 ```
 
-`npm test` runs the lightweight contract tests and then `npm run build:docker`,
-including the Vite-built Docker WebUI assets. CI also builds the Docker image
-and runs an offline container smoke test verifying `GET /api/auth/status`,
-`GET /`, the built-in `HEALTHCHECK`, and graceful `SIGTERM` shutdown before
-publishing.
+`npm run lint` enforces `--max-warnings 0` across `src/`, `test/`,
+`eslint.config.mjs`, and `vite.config.ts` (`npm run lint:fix` applies autofixes
+over the same targets). `npm run type-check` checks `tsconfig.docker.json`,
+`tsconfig.webui.json`, and `tsconfig.node.json` (`vite.config.ts`). `npm test`
+runs the lightweight contract tests and then `npm run build:docker`, including
+the Vite-built Docker WebUI assets. `npm run audit:prod` runs
+`npm audit --omit=dev --audit-level=high` against production dependencies. CI
+also builds the Docker image and runs an offline container smoke test verifying
+`GET /api/auth/status`, `GET /`, the built-in `HEALTHCHECK`, and graceful
+`SIGTERM` shutdown before publishing.
+
+Dependency security is split into two automated workflows:
+
+- `.github/workflows/dependency-security.yml` runs `actions/dependency-review-action`
+  on pull requests targeting `master` to block newly introduced `high`/critical
+  runtime vulnerabilities without blocking unrelated PRs, and runs
+  `npm run audit:prod` on a weekly schedule and via `workflow_dispatch`.
+- `.github/dependabot.yml` opens weekly grouped update PRs for `docker`,
+  `github-actions`, and `npm` targeting `master`.
 
 To reproduce the container smoke test locally after building the image:
 
@@ -97,6 +121,7 @@ git status --short
 npm run lint
 npm run type-check
 npm test
+npm run audit:prod
 ```
 
 Create the package metadata changes, release commit, and tag from that clean

@@ -11,10 +11,14 @@
   "license": "UNLICENSED",
   "repository": "https://github.com/tophtab/douyu-keep-just-works.git",
   "scripts": {
-    "lint": "eslint \"src/**/*.{js,ts,vue}\" \"test/**/*.js\" eslint.config.mjs",
-    "type-check": "npm run type-check:docker && npm run type-check:webui",
+    "prepare": "simple-git-hooks",
+    "lint": "eslint --max-warnings 0 \"src/**/*.{js,ts,vue}\" \"test/**/*.js\" eslint.config.mjs vite.config.ts",
+    "lint:fix": "eslint --fix \"src/**/*.{js,ts,vue}\" \"test/**/*.js\" eslint.config.mjs vite.config.ts",
+    "type-check": "npm run type-check:docker && npm run type-check:webui && npm run type-check:node",
     "type-check:docker": "tsc -p tsconfig.docker.json --noEmit",
     "type-check:webui": "vue-tsc -p tsconfig.webui.json --noEmit",
+    "type-check:node": "tsc -p tsconfig.node.json --noEmit",
+    "audit:prod": "npm audit --omit=dev --audit-level=high",
     "test:contracts": "node --test test/*.test.js",
     "test": "npm run test:contracts && npm run build:docker",
     "build": "npm run build:docker",
@@ -43,9 +47,21 @@
     "@types/ws": "^8.18.1",
     "@vitejs/plugin-vue": "^6.0.7",
     "eslint": "^10.4.1",
+    "lint-staged": "^17.7.1",
+    "simple-git-hooks": "^2.14.0",
     "typescript": "^6.0.3",
     "vite": "^8.0.16",
     "vue": "^3.5.35",
     "vue-tsc": "^3.2.8"
+  },
+  "simple-git-hooks": {
+    "pre-commit": "npx lint-staged"
+  },
+  "lint-staged": {
+    "src/**/*.{js,ts,vue}": "eslint --max-warnings 0",
+    "test/**/*.js": "eslint --max-warnings 0",
+    "eslint.config.mjs": "eslint --max-warnings 0",
+    "vite.config.ts": "eslint --max-warnings 0",
+    "{src/**/*.{ts,vue},vite.config.ts,tsconfig.docker.json,tsconfig.webui.json,tsconfig.node.json}": "sh -c 'npm run type-check'"
   }
 }

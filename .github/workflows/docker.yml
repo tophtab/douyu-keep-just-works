@@ -15,6 +15,7 @@ on:
       - 'eslint.config.mjs'
       - 'tsconfig.docker.json'
       - 'tsconfig.webui.json'
+      - 'tsconfig.node.json'
       - 'vite.config.ts'
       - 'src/**'
       - 'test/**'
@@ -101,7 +102,7 @@ jobs:
               mapfile -t changed_files < <(git diff --name-only "${PR_BASE_SHA}" "${PR_HEAD_SHA}")
               for file in "${changed_files[@]}"; do
                 case "${file}" in
-                  .github/workflows/docker.yml | .dockerignore | Dockerfile | package.json | package-lock.json | eslint.config.mjs | tsconfig.docker.json | tsconfig.webui.json | vite.config.ts | src/* | test/*)
+                  .github/workflows/docker.yml | .dockerignore | Dockerfile | package.json | package-lock.json | eslint.config.mjs | tsconfig.docker.json | tsconfig.webui.json | tsconfig.node.json | vite.config.ts | src/* | test/*)
                     should_build="true"
                     break
                     ;;

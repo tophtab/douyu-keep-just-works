@@ -276,7 +276,7 @@ test('Dockerfile pins every external FROM image to a 64-character lowercase sha2
   )
 })
 
-test('Dependabot v2 is configured for docker and github-actions ecosystems targeting master', () => {
+test('Dependabot v2 is configured for docker, github-actions, and npm ecosystems targeting master', () => {
   const dependabot = readFileSync(path.join(repoRoot, '.github', 'dependabot.yml'), 'utf8')
 
   assert.match(dependabot, /^version:\s*2$/m)
@@ -286,8 +286,92 @@ test('Dependabot v2 is configured for docker and github-actions ecosystems targe
   )
   assert.match(
     dependabot,
-    /-\s+package-ecosystem:\s*['"]?github-actions['"]?\n[\s\S]*?directory:\s*['"]?\/['"]?\n[\s\S]*?target-branch:\s*['"]?master['"]?\n[\s\S]*?interval:\s*['"]?weekly['"]?\n[\s\S]*?open-pull-requests-limit:\s*[1-9]\d*/,
+    /-\s+package-ecosystem:\s*['"]?github-actions['"]?\n[\s\S]*?directory:\s*['"]?\/['"]?\n[\s\S]*?target-branch:\s*['"]?master['"]?\n[\s\S]*?interval:\s*['"]?weekly['"]?\n[\s\S]*?open-pull-requests-limit:\s*[1-9]\d*\n[\s\S]*?groups:/,
   )
+  assert.match(
+    dependabot,
+    /-\s+package-ecosystem:\s*['"]?npm['"]?\n[\s\S]*?directory:\s*['"]?\/['"]?\n[\s\S]*?target-branch:\s*['"]?master['"]?\n[\s\S]*?interval:\s*['"]?weekly['"]?\n[\s\S]*?open-pull-requests-limit:\s*[1-9]\d*\n[\s\S]*?groups:/,
+  )
+})
+
+test('dependency-security.yml runs PR dependency review and scheduled production audit with least-privilege permissions', () => {
+  const securityWorkflow = readFileSync(path.join(workflowsDir, 'dependency-security.yml'), 'utf8')
+  const dockerWorkflow = readFileSync(path.join(workflowsDir, 'docker.yml'), 'utf8')
+
+  const topPermissions = extractTopLevelSection(securityWorkflow, 'permissions')
+  assert.match(topPermissions, /^ {2}contents: read$/m)
+  assert.doesNotMatch(topPermissions, /:\s*write/)
+
+  const concurrency = extractTopLevelSection(securityWorkflow, 'concurrency')
+  assert.match(concurrency, /^ {2}group: dependency-security-\$\{\{ .*\}\}$/m)
+  assert.match(concurrency, /^ {2}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m)
+
+  const onSection = extractTopLevelSection(securityWorkflow, 'on')
+  assert.match(onSection, /^ {2}pull_request:\n {4}branches: \[master\]$/m)
+  assert.match(onSection, /^ {2}schedule:\n {4}- cron:/m)
+  assert.match(onSection, /^ {2}workflow_dispatch:/m)
+
+  const reviewJob = extractJobBlock(securityWorkflow, 'dependency-review')
+  assert.match(reviewJob, /^ {4}if: github\.event_name == 'pull_request'$/m)
+  assert.match(
+    reviewJob,
+    /uses: actions\/dependency-review-action@[0-9a-f]{40} # v\d+\.\d+\.\d+\n\s+with:\n\s+fail-on-severity: high\n\s+fail-on-scopes: runtime/,
+  )
+
+  const auditJob = extractJobBlock(securityWorkflow, 'audit-prod')
+  assert.match(auditJob, /^ {4}if: github\.event_name == 'schedule' \|\| github\.event_name == 'workflow_dispatch'$/m)
+  assert.match(auditJob, /run: npm ci --ignore-scripts/)
+  assert.match(auditJob, /run: npm run audit:prod/)
+
+  // Ensure docker.yml validate job remains decoupled from npm audit.
+  const dockerValidateJob = extractJobBlock(dockerWorkflow, 'validate')
+  assert.doesNotMatch(dockerValidateJob, /npm (?:run audit:prod|audit)/)
+})
+
+test('strict lint, Vite/Node type-check, pre-commit hooks, and EditorConfig guardrails are configured', () => {
+  const pkg = JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8'))
+  const eslintConfig = readFileSync(path.join(repoRoot, 'eslint.config.mjs'), 'utf8')
+  const tsconfigNode = JSON.parse(readFileSync(path.join(repoRoot, 'tsconfig.node.json'), 'utf8'))
+  const editorConfig = readFileSync(path.join(repoRoot, '.editorconfig'), 'utf8')
+  const dockerWorkflow = readFileSync(path.join(workflowsDir, 'docker.yml'), 'utf8')
+
+  assert.match(pkg.scripts.lint, /--max-warnings 0/)
+  assert.match(pkg.scripts.lint, /\bvite\.config\.ts\b/)
+  assert.match(pkg.scripts['lint:fix'], /eslint --fix/)
+  assert.match(pkg.scripts['lint:fix'], /\bvite\.config\.ts\b/)
+  assert.equal(pkg.scripts['type-check:node'], 'tsc -p tsconfig.node.json --noEmit')
+  assert.match(pkg.scripts['type-check'], /\btype-check:node\b/)
+  assert.equal(pkg.scripts['audit:prod'], 'npm audit --omit=dev --audit-level=high')
+  assert.equal(pkg.scripts.prepare, 'simple-git-hooks')
+  assert.equal(pkg['simple-git-hooks']?.['pre-commit'], 'npx lint-staged')
+  assert.ok(pkg.devDependencies['simple-git-hooks'], 'simple-git-hooks must be in devDependencies')
+  assert.ok(pkg.devDependencies['lint-staged'], 'lint-staged must be in devDependencies')
+
+  const lintStaged = pkg['lint-staged'] || {}
+  assert.ok(
+    Object.values(lintStaged).some(cmd => typeof cmd === 'string' && cmd.includes('eslint --max-warnings 0')),
+    'lint-staged must run eslint --max-warnings 0',
+  )
+  assert.ok(
+    Object.values(lintStaged).some(cmd => typeof cmd === 'string' && cmd.includes('npm run type-check')),
+    'lint-staged must run npm run type-check on TS/Vue/tsconfig changes',
+  )
+
+  assert.doesNotMatch(eslintConfig, /src\/templates/)
+  assert.equal(tsconfigNode.compilerOptions?.strict, true)
+  assert.equal(tsconfigNode.compilerOptions?.noEmit, true)
+  assert.ok(Array.isArray(tsconfigNode.include) && tsconfigNode.include.includes('vite.config.ts'))
+
+  const onSection = extractTopLevelSection(dockerWorkflow, 'on')
+  assert.match(onSection, /'tsconfig\.node\.json'/)
+  const validateJob = extractJobBlock(dockerWorkflow, 'validate')
+  assert.match(validateJob, /tsconfig\.node\.json/)
+
+  assert.match(editorConfig, /^root = true$/m)
+  assert.match(editorConfig, /^indent_style = space$/m)
+  assert.match(editorConfig, /^indent_size = 2$/m)
+  assert.match(editorConfig, /\[Makefile\]\nindent_style = tab/)
+  assert.match(editorConfig, /\[\*\.md\]\ntrim_trailing_whitespace = false/)
 })
 
 test('release workflows attest SLSA build provenance with least-privilege permissions and workflow_call propagation', () => {
